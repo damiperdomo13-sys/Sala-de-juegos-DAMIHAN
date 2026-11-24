@@ -1,7 +1,7 @@
 {
   "id": "/",
   "name": "Sala de Juegos Damihan",
-  "short_name": "Damihan",
+  "short_name": "Sala de Juegos Damihan",
   "description": "Sistema de fidelización por minutos de Sala de Juegos Damihan. Ruleta diaria, visitas presenciales, tareas y canjes con código QR.",
   "start_url": "/",
   "scope": "/",
