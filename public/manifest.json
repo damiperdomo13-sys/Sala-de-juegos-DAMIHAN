@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "Sala de Juegos Damihan",
+  "short_name": "Damihan",
+  "description": "Sistema de fidelización por minutos de Sala de Juegos Damihan. Ruleta diaria, visitas presenciales, tareas y canjes con código QR.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#090d16",
+  "theme_color": "#10b981",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

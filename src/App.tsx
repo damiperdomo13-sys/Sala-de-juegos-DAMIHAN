@@ -60,6 +60,7 @@ import { ClientView } from './components/ClientView';
 import { AdminView } from './components/AdminView';
 import { AuthModal } from './components/AuthModal';
 import { AdminPinModal } from './components/AdminPinModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { Zap, X, ShieldAlert } from 'lucide-react';
 
 export default function App() {
@@ -802,6 +803,9 @@ export default function App() {
         onClose={() => setIsAdminPinModalOpen(false)}
         onSuccess={handleAdminPinSuccess}
       />
+
+      {/* Offline Status Banner */}
+      <OfflineIndicator />
     </div>
   );
 }

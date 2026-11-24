@@ -10,6 +10,7 @@ import {
   LogIn,
 } from 'lucide-react';
 import { soundEffects } from '../utils/audio';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface NavbarProps {
   currentView: 'client' | 'admin';
@@ -114,6 +115,9 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span>Iniciar Sesión</span>
             </button>
           )}
+
+          {/* Install PWA Button (hidden if already installed) */}
+          {currentView !== 'admin' && <PWAInstallButton />}
 
           {/* Sound Mute Toggle */}
           <button
