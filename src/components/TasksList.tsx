@@ -29,7 +29,12 @@ interface TasksListProps {
   dailyStoreCode: string;
   userStreak: number;
   username?: string;
-  onClaimTask: (taskId: string, minutes: number, taskTitle: string) => void;
+  onClaimTask: (
+    taskId: string,
+    minutes: number,
+    taskTitle: string,
+    metadata?: { phone?: string; birthDate?: string }
+  ) => void;
   onResetCheckinCalendar?: () => void;
   onSimulateMissedDay?: () => void;
 }
@@ -67,7 +72,7 @@ export const TasksList: React.FC<TasksListProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const [profilePhone, setProfilePhone] = useState('+34 612 345 678');
+  const [profilePhone, setProfilePhone] = useState('');
   const [profileBirth, setProfileBirth] = useState('1998-05-14');
 
   const [referralModalOpen, setReferralModalOpen] = useState(false);
@@ -734,10 +739,11 @@ export const TasksList: React.FC<TasksListProps> = ({
                   Teléfono Móvil
                 </label>
                 <input
-                  type="text"
+                  type="tel"
+                  placeholder="Ej: +54 9 11 1234 5678"
                   value={profilePhone}
                   onChange={(e) => setProfilePhone(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 font-mono"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 font-mono"
                 />
               </div>
 
@@ -758,7 +764,10 @@ export const TasksList: React.FC<TasksListProps> = ({
               onClick={() => {
                 soundEffects.playWin();
                 setProfileModalOpen(false);
-                onClaimTask('task-2', 5, 'Completar perfil de jugador');
+                onClaimTask('task-2', 5, 'Completar perfil de jugador', {
+                  phone: profilePhone.trim() || undefined,
+                  birthDate: profileBirth,
+                });
               }}
               className="w-full py-2.5 rounded-xl font-bold text-xs bg-gradient-to-r from-emerald-500 to-cyan-400 text-slate-950 shadow-lg cursor-pointer hover:brightness-110 active:scale-[0.98]"
             >

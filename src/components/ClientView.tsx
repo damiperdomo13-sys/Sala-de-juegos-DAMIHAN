@@ -30,7 +30,12 @@ interface ClientViewProps {
   lastCheckinTimestamp: number;
   dailyStoreCode: string;
   onSpinWin: (minutes: number) => void;
-  onClaimTask: (taskId: string, minutes: number, taskTitle: string) => void;
+  onClaimTask: (
+    taskId: string,
+    minutes: number,
+    taskTitle: string,
+    metadata?: { phone?: string; birthDate?: string }
+  ) => void;
   onCreateVoucher: (voucher: RedeemVoucher) => void;
   onOpenAdminAccess?: () => void;
 }

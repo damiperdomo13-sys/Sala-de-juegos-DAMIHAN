@@ -12,6 +12,7 @@ import {
   Gamepad2,
   ShieldCheck,
   X,
+  Phone,
 } from 'lucide-react';
 import { registerCustomer, loginCustomer } from '../utils/auth';
 import { UserAccount } from '../types';
@@ -33,6 +34,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -70,7 +72,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           return;
         }
 
-        const res = await registerCustomer(username, password, displayName, referredBy);
+        const res = await registerCustomer(username, password, displayName, referredBy, phone);
         if (res.success && res.account) {
           soundEffects.playWin();
           setSuccessMsg(res.message);
@@ -111,8 +113,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="bg-[#0b101b] border border-emerald-500/40 rounded-3xl p-6 sm:p-7 max-w-md w-full shadow-2xl relative glow-emerald">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200 overflow-y-auto">
+      <div className="bg-[#0b101b] border border-emerald-500/40 rounded-3xl p-6 sm:p-7 max-w-md w-full shadow-2xl relative glow-emerald my-auto max-h-[92vh] overflow-y-auto">
         {/* Dismiss Button if allowed */}
         {canDismiss && onClose && (
           <button
@@ -194,21 +196,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* Form */}
         <form onSubmit={handleSubmit} className="space-y-3.5">
           {tab === 'register' && (
-            <div>
-              <label className="text-xs font-semibold text-slate-300 block mb-1">
-                Nombre o Apodo de Jugador
-              </label>
-              <div className="relative">
-                <input
-                  type="text"
-                  required
-                  placeholder="Ej: Daniel Gómez"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400 transition-colors"
-                />
+            <>
+              <div>
+                <label className="text-xs font-semibold text-slate-300 block mb-1">
+                  Nombre o Apodo de Jugador
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ej: Daniel Gómez"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400 transition-colors"
+                  />
+                </div>
               </div>
-            </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-300 block mb-1">
+                  Teléfono / WhatsApp <span className="text-slate-500 font-normal">(opcional)</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type="tel"
+                    placeholder="Ej: +54 9 11 1234 5678"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400 font-mono transition-colors pr-9"
+                  />
+                  <Phone className="w-3.5 h-3.5 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2" />
+                </div>
+              </div>
+            </>
           )}
 
           <div>

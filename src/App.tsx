@@ -54,6 +54,7 @@ import {
   creditReferralBonus,
   subscribeToAllAccounts,
   getLocalAccounts,
+  fetchAllAccounts,
 } from './utils/auth';
 import { Navbar } from './components/Navbar';
 import { ClientView } from './components/ClientView';
@@ -283,6 +284,7 @@ export default function App() {
       lastSpinDate?: string;
       lastCheckinTimestamp?: number;
       referralBonusAwarded?: boolean;
+      phone?: string;
     }) => {
       const cur = stateRef.current;
       const updatedProfile = overrides.profile || cur.user;
@@ -320,6 +322,7 @@ export default function App() {
           ...(overrides.referralBonusAwarded !== undefined
             ? { referralBonusAwarded: overrides.referralBonusAwarded }
             : {}),
+          ...(overrides.phone ? { phone: overrides.phone } : {}),
         };
         setCurrentUserAccount(updatedAccount);
         await saveAccountToCloud(updatedAccount);
@@ -485,7 +488,12 @@ export default function App() {
   };
 
   // Task claim handler
-  const handleClaimTask = (taskId: string, minutes: number, taskTitle: string) => {
+  const handleClaimTask = (
+    taskId: string,
+    minutes: number,
+    taskTitle: string,
+    metadata?: { phone?: string; birthDate?: string }
+  ) => {
     const now = Date.now();
     let updatedUser = stateRef.current.user;
     let updatedTasks = stateRef.current.tasks;
@@ -657,6 +665,7 @@ export default function App() {
       ...(taskId === 'task-checkin' && stateRef.current.currentUserAccount?.referredBy
         ? { referralBonusAwarded: true }
         : {}),
+      ...(metadata?.phone ? { phone: metadata.phone } : {}),
     });
   };
 
@@ -785,6 +794,10 @@ export default function App() {
             dailyStoreCode={dailyStoreCode}
             onConfirmRedemption={handleConfirmRedemption}
             onSwitchToClientView={handleExitAdminView}
+            onRefreshAccounts={async () => {
+              const latest = await fetchAllAccounts();
+              setAllAccounts(latest);
+            }}
           />
         )}
       </main>

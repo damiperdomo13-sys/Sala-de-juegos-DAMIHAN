@@ -21,6 +21,13 @@ import {
   AlertCircle,
   Lock,
   Users,
+  Phone,
+  Eye,
+  EyeOff,
+  MessageCircle,
+  RefreshCw,
+  ArrowLeft,
+  Trophy,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { UserProfile, RedeemVoucher, Transaction, UserAccount } from '../types';
@@ -43,6 +50,7 @@ interface AdminViewProps {
   onConfirmRedemption: (voucher: RedeemVoucher) => void;
   initialSelectedVoucher?: RedeemVoucher | null;
   onSwitchToClientView?: () => void;
+  onRefreshAccounts?: () => Promise<void> | void;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -54,8 +62,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onConfirmRedemption,
   initialSelectedVoucher,
   onSwitchToClientView,
+  onRefreshAccounts,
 }) => {
-  const [adminTab, setAdminTab] = useState<'scanner' | 'poster'>('scanner');
+  const [adminTab, setAdminTab] = useState<'scanner' | 'poster' | 'accounts'>('scanner');
+  const [accountSearch, setAccountSearch] = useState<string>('');
+  const [hiddenPasswords, setHiddenPasswords] = useState<Record<string, boolean>>({});
+  const [copiedAccountKey, setCopiedAccountKey] = useState<string | null>(null);
+  const [refreshingAccounts, setRefreshingAccounts] = useState<boolean>(false);
   const [cameraActive, setCameraActive] = useState<boolean>(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [manualCode, setManualCode] = useState<string>('');
@@ -413,16 +426,47 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const pendingVouchers = vouchers.filter((v) => v.status === 'pending');
 
+  // Filter and sort accounts for 'Cuentas y Clientes' view
+  const sortedAccountsList = [...registeredAccountsList].sort(
+    (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+  );
+  const searchNorm = accountSearch.trim().toLowerCase();
+  const searchDigits = accountSearch.replace(/\D/g, '');
+  const filteredAccountsList = sortedAccountsList.filter((acc) => {
+    if (!searchNorm) return true;
+    const fullName = (acc.displayName || acc.profile?.name || '').toLowerCase();
+    const uname = (acc.username || '').toLowerCase();
+    const phoneStr = (acc.phone || '').toLowerCase();
+    const phoneDigits = (acc.phone || '').replace(/\D/g, '');
+    return (
+      fullName.includes(searchNorm) ||
+      uname.includes(searchNorm) ||
+      phoneStr.includes(searchNorm) ||
+      (searchDigits.length > 0 && phoneDigits.includes(searchDigits))
+    );
+  });
+
+  const handleRefreshAccountsClick = async () => {
+    if (!onRefreshAccounts || refreshingAccounts) return;
+    setRefreshingAccounts(true);
+    soundEffects.playTick(1.1);
+    try {
+      await onRefreshAccounts();
+    } finally {
+      setTimeout(() => setRefreshingAccounts(false), 400);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Admin Privacy Banner & Subtabs */}
-      <div className="bg-[#0b101b] rounded-2xl p-4 border border-slate-800 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-[#0b101b] rounded-2xl p-4 border border-slate-800 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+          <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shrink-0">
             <ShieldCheck className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h3 className="font-extrabold text-white text-base">
                 Terminal de Control · {STORE_NAME}
               </h3>
@@ -431,13 +475,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Panel privado para validar códigos de canje y gestionar carteles del local.
+              Panel privado para validar códigos de canje, consultar clientes y gestionar carteles del local.
             </p>
           </div>
         </div>
 
         {/* Tab Switcher (Primary exit is in top Navbar) */}
-        <div className="flex items-center gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800 self-start md:self-auto">
+        <div className="flex flex-wrap items-center gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800 self-start lg:self-auto">
           <button
             onClick={() => {
               soundEffects.playTick(1.0);
@@ -467,10 +511,35 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <Printer className="w-3.5 h-3.5" />
             <span>Cartel & QR del Local</span>
           </button>
+
+          <button
+            onClick={() => {
+              soundEffects.playTick(1.0);
+              setAdminTab('accounts');
+              onRefreshAccounts?.();
+            }}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              adminTab === 'accounts'
+                ? 'bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 shadow-md'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>Cuentas y Clientes</span>
+            <span
+              className={`ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                adminTab === 'accounts'
+                  ? 'bg-slate-950/20 text-slate-950'
+                  : 'bg-slate-800 text-slate-300'
+              }`}
+            >
+              {registeredAccountsList.length}
+            </span>
+          </button>
         </div>
       </div>
 
-      {adminTab === 'scanner' ? (
+      {adminTab === 'scanner' && (
         <>
           {/* Admin KPI Header Cards: Global Month and Global Balances */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -797,7 +866,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
           {/* Transaction History Section at Bottom */}
           <TransactionHistory transactions={transactions} isGlobal={true} />
         </>
-      ) : (
+      )}
+
+      {adminTab === 'poster' && (
         /* Tab 2: Cartel Imprimible & Generador de QR para el Local */
         <div className="space-y-6">
           {/* Header Controls for Poster */}
@@ -936,6 +1007,244 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {adminTab === 'accounts' && (
+        /* Tab 3: Cuentas y Clientes (Dedicated View) */
+        <div className="space-y-5 animate-in fade-in duration-200">
+          {/* Header & Search Bar */}
+          <div className="bg-[#0b101b] rounded-2xl p-5 border border-slate-800 shadow-lg space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="font-extrabold text-white text-base md:text-lg flex items-center gap-2">
+                  <Users className="w-5 h-5 text-emerald-400" />
+                  <span>Cuentas y Clientes Registrados</span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Mostrando <strong className="text-white">{filteredAccountsList.length}</strong> de{' '}
+                  <strong className="text-emerald-400">{sortedAccountsList.length}</strong> cuentas en Firebase.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {onRefreshAccounts && (
+                  <button
+                    type="button"
+                    onClick={handleRefreshAccountsClick}
+                    className="py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 text-cyan-400 ${refreshingAccounts ? 'animate-spin' : ''}`}
+                    />
+                    <span>Actualizar</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEffects.playTick(1.0);
+                    setAdminTab('scanner');
+                  }}
+                  className="py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Volver a Caja</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Instant Search Bar */}
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={accountSearch}
+                onChange={(e) => setAccountSearch(e.target.value)}
+                placeholder="Buscar al instante por nombre, nombre de usuario o teléfono..."
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-10 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400 transition-colors"
+              />
+              {accountSearch && (
+                <button
+                  type="button"
+                  onClick={() => setAccountSearch('')}
+                  title="Limpiar búsqueda"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Registered Accounts Cards Grid */}
+          {filteredAccountsList.length === 0 ? (
+            <div className="bg-[#0b101b] rounded-2xl p-10 border border-slate-800 text-center">
+              <Users className="w-10 h-10 text-slate-600 mx-auto mb-3" />
+              <h4 className="text-sm font-bold text-white">
+                {sortedAccountsList.length === 0
+                  ? 'Aún no hay cuentas registradas'
+                  : 'No se encontraron clientes con esa búsqueda'}
+              </h4>
+              <p className="text-xs text-slate-400 mt-1">
+                {sortedAccountsList.length === 0
+                  ? 'Las cuentas aparecerán aquí automáticamente en cuanto los clientes se registren.'
+                  : 'Prueba buscando otro nombre, usuario o número de teléfono.'}
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {filteredAccountsList.map((acc) => {
+                const fullName = acc.displayName || acc.profile?.name || acc.username;
+                const currentMinutes = acc.profile?.minutesBalance || 0;
+                const totalHistorical = acc.profile?.totalEarnedAllTime || 0;
+                const phoneRaw = acc.phone?.trim() || '';
+                const phoneDigits = phoneRaw.replace(/\D/g, '');
+                const isPasswordHidden = !!hiddenPasswords[acc.username];
+                const hasPlainPassword = !!acc.password;
+                const isCopied = copiedAccountKey === acc.username;
+
+                return (
+                  <div
+                    key={acc.username}
+                    className="bg-[#0b101b] rounded-2xl p-4 sm:p-5 border border-slate-800 hover:border-emerald-500/40 transition-all shadow-md flex flex-col justify-between gap-4"
+                  >
+                    {/* Card Header: Name, Username & Unredeemed Minutes */}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/20 to-cyan-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                          <User className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="font-extrabold text-white text-sm sm:text-base truncate">
+                            {fullName}
+                          </h4>
+                          <span className="text-xs font-mono text-cyan-400 block truncate">
+                            @{acc.username}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Unredeemed Balance Badge */}
+                      <div className="text-right shrink-0 bg-emerald-950/50 border border-emerald-500/40 rounded-xl px-3 py-1.5">
+                        <span className="text-base sm:text-lg font-black font-mono text-emerald-400 leading-none block">
+                          {currentMinutes} min
+                        </span>
+                        <span className="text-[10px] text-emerald-300/80 font-medium block mt-0.5">
+                          Sin canjear
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Account Details Grid */}
+                    <div className="space-y-2.5 bg-slate-950/70 rounded-xl p-3 border border-slate-800/80 text-xs">
+                      {/* Password Row */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <KeyRound className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <span className="text-slate-400 shrink-0">Contraseña:</span>
+                          {hasPlainPassword ? (
+                            <span className="font-mono font-bold text-white truncate select-all">
+                              {isPasswordHidden ? '••••••••' : acc.password}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-500 italic truncate">
+                              Pendiente de próximo login
+                            </span>
+                          )}
+                        </div>
+
+                        {hasPlainPassword && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setHiddenPasswords((prev) => ({
+                                  ...prev,
+                                  [acc.username]: !prev[acc.username],
+                                }))
+                              }
+                              title={isPasswordHidden ? 'Mostrar contraseña' : 'Ocultar contraseña'}
+                              className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition-colors cursor-pointer"
+                            >
+                              {isPasswordHidden ? (
+                                <Eye className="w-3.5 h-3.5" />
+                              ) : (
+                                <EyeOff className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!acc.password) return;
+                                navigator.clipboard?.writeText(acc.password);
+                                soundEffects.playTick(1.1);
+                                setCopiedAccountKey(acc.username);
+                                setTimeout(() => setCopiedAccountKey(null), 1800);
+                              }}
+                              title="Copiar contraseña"
+                              className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-emerald-400 border border-slate-800 transition-colors cursor-pointer"
+                            >
+                              {isCopied ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Phone & WhatsApp Row */}
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Phone className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                          <span className="text-slate-400 shrink-0">Teléfono:</span>
+                          {phoneRaw ? (
+                            <span className="font-mono font-semibold text-slate-200 truncate select-all">
+                              {phoneRaw}
+                            </span>
+                          ) : (
+                            <span className="text-slate-500 italic">Sin teléfono</span>
+                          )}
+                        </div>
+
+                        {phoneDigits.length >= 6 && (
+                          <a
+                            href={`https://wa.me/${phoneDigits}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => soundEffects.playTick(1.1)}
+                            title="Abrir chat directo en WhatsApp"
+                            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px] transition-colors shadow-sm"
+                          >
+                            <MessageCircle className="w-3 h-3" />
+                            <span>WhatsApp</span>
+                          </a>
+                        )}
+                      </div>
+
+                      {/* Historical Total & Account Footer */}
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/70 text-[11px]">
+                        <div className="flex items-center gap-1.5 text-slate-400">
+                          <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <span>Total histórico acumulado:</span>
+                          <strong className="font-mono text-white">{totalHistorical} min</strong>
+                        </div>
+                        {acc.createdAt && (
+                          <span className="text-slate-500 font-mono text-[10px]">
+                            {new Date(acc.createdAt).toLocaleDateString('es-ES')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>

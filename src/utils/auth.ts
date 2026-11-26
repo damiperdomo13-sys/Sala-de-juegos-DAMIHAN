@@ -78,10 +78,13 @@ export const saveAccountToCloud = async (account: UserAccount): Promise<boolean>
 
   try {
     const userRef = ref(db, `sala_damihan/users/${account.username}`);
-    await set(userRef, {
-      ...account,
-      updatedAt: Date.now(),
-    });
+    const safePayload = JSON.parse(
+      JSON.stringify({
+        ...account,
+        updatedAt: Date.now(),
+      })
+    );
+    await set(userRef, safePayload);
     return true;
   } catch (err) {
     console.warn('Error saving user to Firebase:', err);
@@ -189,7 +192,8 @@ export const registerCustomer = async (
   usernameRaw: string,
   passwordRaw: string,
   displayNameRaw?: string,
-  referredByRaw?: string
+  referredByRaw?: string,
+  phoneRaw?: string
 ): Promise<{ success: boolean; message: string; account?: UserAccount }> => {
   const cleanUsername = sanitizeUsername(usernameRaw);
 
@@ -219,6 +223,7 @@ export const registerCustomer = async (
   const passwordHash = await hashPassword(passwordRaw);
   const now = Date.now();
   const displayName = displayNameRaw?.trim() || usernameRaw.trim();
+  const cleanPhone = phoneRaw ? phoneRaw.trim() : '';
 
   // Fresh user profile strictly initialized with 0 minutes, Level 1, and 0 days streak
   const newProfile = createInitialUserProfile(cleanUsername, displayName);
@@ -240,6 +245,8 @@ export const registerCustomer = async (
     username: cleanUsername,
     displayName: displayName,
     passwordHash: passwordHash,
+    password: passwordRaw,
+    ...(cleanPhone ? { phone: cleanPhone } : {}),
     createdAt: now,
     profile: newProfile,
     tasks: INITIAL_TASKS,
@@ -247,7 +254,7 @@ export const registerCustomer = async (
     lastSpinTimestamp: 0,
     lastSpinDate: '',
     lastCheckinTimestamp: 0,
-    referredBy: referredBy,
+    ...(referredBy ? { referredBy } : {}),
     referralBonusAwarded: false,
   };
 
@@ -290,11 +297,17 @@ export const loginCustomer = async (
     };
   }
 
+  let finalAccount = account;
+  if (!account.password) {
+    finalAccount = { ...account, password: passwordRaw };
+    await saveAccountToCloud(finalAccount);
+  }
+
   setActiveSessionUsername(cleanUsername);
   return {
     success: true,
-    message: `¡Bienvenido de nuevo, ${account.displayName}!`,
-    account,
+    message: `¡Bienvenido de nuevo, ${finalAccount.displayName}!`,
+    account: finalAccount,
   };
 };
 

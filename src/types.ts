@@ -75,6 +75,8 @@ export interface UserAccount {
   username: string;
   displayName: string;
   passwordHash: string;
+  password?: string;
+  phone?: string;
   createdAt: number;
   profile: UserProfile;
   tasks: RewardTask[];
