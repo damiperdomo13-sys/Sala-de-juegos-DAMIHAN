@@ -323,6 +323,12 @@ export default function App() {
         lastCheckinTimestamp: updatedCheckinTs,
       };
 
+      const withSafeTimeout = <T,>(p: Promise<T>, ms = 6000): Promise<T | null> =>
+        Promise.race([
+          p,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
+        ]);
+
       const performCloudSave = async () => {
         setIsSyncingBalance(true);
         try {
@@ -347,21 +353,25 @@ export default function App() {
               ...prev,
               [updatedAccount.username]: updatedAccount,
             }));
-            await saveAccountToCloud(updatedAccount);
+            await withSafeTimeout(saveAccountToCloud(updatedAccount));
           }
 
           // Also sync to general cloud state
-          await syncStateToCloud({
-            user: updatedProfile,
-            tasks: updatedTasks,
-            transactions: updatedTxs,
-            vouchers: cur.vouchers,
-            lastSpinTimestamp: updatedSpinTs,
-            lastSpinDate: updatedSpinDate,
-            lastCheckinTimestamp: updatedCheckinTs,
-            updatedAt: Date.now(),
-            updatedBy: currentView,
-          });
+          await withSafeTimeout(
+            syncStateToCloud({
+              user: updatedProfile,
+              tasks: updatedTasks,
+              transactions: updatedTxs,
+              vouchers: cur.vouchers,
+              lastSpinTimestamp: updatedSpinTs,
+              lastSpinDate: updatedSpinDate,
+              lastCheckinTimestamp: updatedCheckinTs,
+              updatedAt: Date.now(),
+              updatedBy: currentView,
+            })
+          );
+        } catch (err) {
+          console.warn('Error syncing account changes to cloud:', err);
         } finally {
           setIsSyncingBalance(false);
         }
@@ -369,9 +379,12 @@ export default function App() {
 
       const promise = performCloudSave();
       pendingSyncPromiseRef.current = promise;
-      await promise;
-      if (pendingSyncPromiseRef.current === promise) {
-        pendingSyncPromiseRef.current = null;
+      try {
+        await promise;
+      } finally {
+        if (pendingSyncPromiseRef.current === promise) {
+          pendingSyncPromiseRef.current = null;
+        }
       }
     },
     [currentView]
@@ -706,54 +719,90 @@ export default function App() {
   const handleCreateVoucher = async (
     voucher: RedeemVoucher
   ): Promise<{ ok: boolean; availableBalance?: number; message?: string }> => {
-    // 1. Wait for any in-flight minute credit / profile save to finish writing to DB
-    if (pendingSyncPromiseRef.current) {
-      await pendingSyncPromiseRef.current;
-    }
+    const withTimeout = <T,>(p: Promise<T>, ms = 6000): Promise<T | null> =>
+      Promise.race([
+        p,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
+      ]);
 
-    const cur = stateRef.current;
-    const activeAcc = cur.currentUserAccount;
-
-    // 2. Ensure latest client balance is flushed to Firebase right now before creating the voucher
-    if (activeAcc) {
-      const latestAccount: UserAccount = {
-        ...activeAcc,
-        profile: cur.user,
-        tasks: cur.tasks,
-        transactions: cur.transactions,
-        lastSpinTimestamp: cur.lastSpinTimestamp,
-        lastSpinDate: cur.lastSpinDate,
-        lastCheckinTimestamp: cur.lastCheckinTimestamp,
-      };
-      await saveAccountToCloud(latestAccount);
-
-      const dbAccount = await fetchUserAccount(activeAcc.username);
-      const dbBalance = dbAccount?.profile?.minutesBalance ?? cur.user.minutesBalance;
-      if (dbBalance < voucher.minutes) {
-        return {
-          ok: false,
-          availableBalance: dbBalance,
-          message: `Saldo insuficiente en la base de datos: solicitaste ${voucher.minutes} min, pero solo tienes ${dbBalance} minutos disponibles.`,
-        };
+    try {
+      // 1. Wait for any in-flight minute credit / profile save to finish writing to DB
+      if (pendingSyncPromiseRef.current) {
+        try {
+          await withTimeout(pendingSyncPromiseRef.current, 6000);
+        } catch (syncErr) {
+          console.warn('Pending balance sync warning:', syncErr);
+        }
       }
+
+      const cur = stateRef.current;
+      const activeAcc = cur.currentUserAccount;
+
+      // 2. Ensure latest client balance is flushed to Firebase right now before creating the voucher
+      if (activeAcc) {
+        const latestAccount: UserAccount = {
+          ...activeAcc,
+          profile: cur.user,
+          tasks: cur.tasks,
+          transactions: cur.transactions,
+          lastSpinTimestamp: cur.lastSpinTimestamp,
+          lastSpinDate: cur.lastSpinDate,
+          lastCheckinTimestamp: cur.lastCheckinTimestamp,
+        };
+        try {
+          await withTimeout(saveAccountToCloud(latestAccount), 6000);
+        } catch (saveErr) {
+          console.warn('Failed flushing account before voucher creation:', saveErr);
+        }
+
+        let dbBalance = cur.user.minutesBalance;
+        try {
+          const dbAccount = await withTimeout(fetchUserAccount(activeAcc.username), 6000);
+          if (dbAccount?.profile?.minutesBalance !== undefined) {
+            dbBalance = dbAccount.profile.minutesBalance;
+          }
+        } catch (fetchErr) {
+          console.warn('Error fetching live balance from DB:', fetchErr);
+        }
+
+        if (dbBalance < voucher.minutes) {
+          return {
+            ok: false,
+            availableBalance: dbBalance,
+            message: `Saldo insuficiente en la base de datos: solicitaste ${voucher.minutes} min, pero solo tienes ${dbBalance} minutos disponibles.`,
+          };
+        }
+      }
+
+      const enrichedVoucher: RedeemVoucher = {
+        ...voucher,
+        userKey: activeAcc?.username || voucher.userKey || voucher.userName,
+      };
+
+      const updatedList = [
+        enrichedVoucher,
+        ...stateRef.current.vouchers.filter(
+          (v) => v.id !== voucher.id && v.code !== voucher.code
+        ),
+      ];
+      setVouchers(updatedList);
+      saveStoredVouchers(updatedList);
+
+      try {
+        await withTimeout(syncVoucherToCloud(enrichedVoucher), 6000);
+      } catch (cloudErr) {
+        console.warn('Voucher saved locally; cloud sync warning:', cloudErr);
+      }
+
+      return { ok: true };
+    } catch (err) {
+      console.error('Unexpected error creating voucher:', err);
+      return {
+        ok: false,
+        availableBalance: stateRef.current.user.minutesBalance,
+        message: 'Ocurrió un error al guardar el cupón en la base de datos. Intenta nuevamente.',
+      };
     }
-
-    const enrichedVoucher: RedeemVoucher = {
-      ...voucher,
-      userKey: activeAcc?.username || voucher.userKey || voucher.userName,
-    };
-
-    const updatedList = [
-      enrichedVoucher,
-      ...stateRef.current.vouchers.filter(
-        (v) => v.id !== voucher.id && v.code !== voucher.code
-      ),
-    ];
-    setVouchers(updatedList);
-    saveStoredVouchers(updatedList);
-    await syncVoucherToCloud(enrichedVoucher);
-
-    return { ok: true };
   };
 
   // Confirm redemption and deduct minutes directly from the voucher owner's Firebase account
@@ -762,7 +811,14 @@ export default function App() {
     resolvedOwner?: UserAccount | null
   ) => {
     const now = Date.now();
-    const targetOwner = resolvedOwner || (await resolveVoucherOwnerFresh(voucher));
+    let targetOwner = resolvedOwner || null;
+    if (!targetOwner) {
+      try {
+        targetOwner = await resolveVoucherOwnerFresh(voucher);
+      } catch (err) {
+        console.warn('Error resolving voucher owner on confirm:', err);
+      }
+    }
 
     const newTx: Transaction = {
       id: `tx_${now}`,
@@ -785,8 +841,18 @@ export default function App() {
     );
     setVouchers(updatedVouchers);
     saveStoredVouchers(updatedVouchers);
-    await confirmCloudVoucher(voucher);
-    await recordGlobalTransaction(newTx);
+
+    try {
+      await confirmCloudVoucher(voucher);
+    } catch (err) {
+      console.warn('Error confirming voucher in Firebase:', err);
+    }
+
+    try {
+      await recordGlobalTransaction(newTx);
+    } catch (err) {
+      console.warn('Error recording global transaction:', err);
+    }
 
     if (targetOwner) {
       const currentOwnerBalance = targetOwner.profile?.minutesBalance ?? 0;
@@ -802,7 +868,12 @@ export default function App() {
       };
 
       // Persist deducted balance to the target user's Firebase document immediately
-      await saveAccountToCloud(updatedOwnerAccount);
+      try {
+        await saveAccountToCloud(updatedOwnerAccount);
+      } catch (err) {
+        console.warn('Error saving deducted owner balance to Firebase:', err);
+      }
+
       setAllAccounts((prev) => ({
         ...prev,
         [updatedOwnerAccount.username]: updatedOwnerAccount,

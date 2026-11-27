@@ -56,12 +56,12 @@ export const RedeemSection: React.FC<RedeemSectionProps> = ({
   // Preset quick picks
   const quickPicks = [15, 30, 45, 60];
 
-  // Adjust if current balance is lower than chosen
+  // Adjust initial / oversized selection only when balance drops dynamically after a redemption
   useEffect(() => {
-    if (currentBalance < minutesToRedeem && currentBalance >= 5) {
+    if (currentBalance >= 5 && minutesToRedeem > currentBalance) {
       setMinutesToRedeem(currentBalance);
     }
-  }, [currentBalance, minutesToRedeem]);
+  }, [currentBalance]);
 
   // Generate QR when voucher is set
   useEffect(() => {
@@ -137,13 +137,38 @@ export const RedeemSection: React.FC<RedeemSectionProps> = ({
   }, [vouchers, activeVoucher, redeemedSuccess]);
 
   const handleCreateVoucher = async () => {
-    if (isCreatingVoucher || isSyncingBalance) return;
+    if (isCreatingVoucher) return;
+
+    if (isSyncingBalance) {
+      soundEffects.playTick(0.9);
+      setVoucherError(
+        'Estamos terminando de guardar tus minutos en la base de datos. Intenta pulsar de nuevo en un segundo.'
+      );
+      return;
+    }
+
     setVoucherError(null);
 
-    if (minutesToRedeem < 5 || minutesToRedeem > currentBalance) {
+    if (currentBalance < 5) {
       soundEffects.playError();
       setVoucherError(
-        `Saldo insuficiente: solicitaste ${minutesToRedeem} min, pero tienes ${currentBalance} minutos disponibles.`
+        `Saldo insuficiente: actualmente tienes ${currentBalance} minutos disponibles y el mínimo para generar un cupón QR es de 5 minutos.`
+      );
+      return;
+    }
+
+    if (minutesToRedeem < 5) {
+      soundEffects.playError();
+      setVoucherError(
+        `Cantidad no válida (${minutesToRedeem} min). El mínimo para canjear en caja es de 5 minutos.`
+      );
+      return;
+    }
+
+    if (minutesToRedeem > currentBalance) {
+      soundEffects.playError();
+      setVoucherError(
+        `Saldo insuficiente: elegiste ${minutesToRedeem} min, pero actualmente solo tienes ${currentBalance} minutos disponibles.`
       );
       return;
     }
@@ -230,12 +255,30 @@ export const RedeemSection: React.FC<RedeemSectionProps> = ({
         {/* Stepper + Input */}
         <div className="flex items-center gap-3">
           <button
+            type="button"
             onClick={() => {
+              if (minutesToRedeem <= 5) {
+                soundEffects.playError();
+                setMinutesToRedeem(5);
+                setVoucherError('El mínimo para canjear en caja es de 5 minutos.');
+                return;
+              }
+              const nextVal = Math.max(5, minutesToRedeem - 5);
               soundEffects.playTick(0.9);
-              setMinutesToRedeem((prev) => Math.max(5, prev - 5));
+              setMinutesToRedeem(nextVal);
+              if (nextVal > currentBalance) {
+                setVoucherError(
+                  `Saldo insuficiente: elegiste ${nextVal} min, pero solo tienes ${currentBalance} minutos disponibles.`
+                );
+              } else {
+                setVoucherError(null);
+              }
             }}
-            disabled={minutesToRedeem <= 5}
-            className="w-11 h-11 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-200 hover:text-white hover:bg-slate-700 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+            className={`w-11 h-11 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
+              minutesToRedeem <= 5
+                ? 'text-slate-500 opacity-60 hover:opacity-90'
+                : 'text-slate-200 hover:text-white hover:bg-slate-700'
+            }`}
           >
             <Minus className="w-4 h-4" />
           </button>
@@ -244,11 +287,20 @@ export const RedeemSection: React.FC<RedeemSectionProps> = ({
             <input
               type="number"
               min={5}
-              max={currentBalance}
               value={minutesToRedeem}
               onChange={(e) => {
-                const val = parseInt(e.target.value, 10) || 0;
-                setMinutesToRedeem(Math.min(currentBalance, Math.max(0, val)));
+                const rawVal = parseInt(e.target.value, 10);
+                const val = Number.isNaN(rawVal) ? 0 : Math.max(0, rawVal);
+                setMinutesToRedeem(val);
+                if (val > currentBalance) {
+                  setVoucherError(
+                    `Saldo insuficiente: elegiste ${val} min, pero actualmente solo tienes ${currentBalance} minutos disponibles.`
+                  );
+                } else if (val > 0 && val < 5) {
+                  setVoucherError('El mínimo para generar un cupón QR es de 5 minutos.');
+                } else {
+                  setVoucherError(null);
+                }
               }}
               className="w-full h-11 bg-slate-950 border border-slate-700 rounded-xl px-4 text-center font-bold font-mono text-xl text-cyan-400 focus:outline-none focus:border-cyan-400"
             />
@@ -258,12 +310,32 @@ export const RedeemSection: React.FC<RedeemSectionProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={() => {
+              const nextVal = minutesToRedeem + 5;
+              if (nextVal > currentBalance) {
+                soundEffects.playError();
+                if (currentBalance >= 5 && minutesToRedeem < currentBalance) {
+                  setMinutesToRedeem(currentBalance);
+                  setVoucherError(
+                    `Ajustado a tu máximo disponible (${currentBalance} min). No tienes suficiente saldo para subir a ${nextVal} min.`
+                  );
+                } else {
+                  setVoucherError(
+                    `Saldo insuficiente: tienes ${currentBalance} minutos disponibles en tu cuenta.`
+                  );
+                }
+                return;
+              }
               soundEffects.playTick(1.1);
-              setMinutesToRedeem((prev) => Math.min(currentBalance, prev + 5));
+              setMinutesToRedeem(nextVal);
+              setVoucherError(null);
             }}
-            disabled={minutesToRedeem >= currentBalance}
-            className="w-11 h-11 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-200 hover:text-white hover:bg-slate-700 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+            className={`w-11 h-11 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
+              minutesToRedeem >= currentBalance
+                ? 'text-slate-500 opacity-60 hover:opacity-90'
+                : 'text-slate-200 hover:text-white hover:bg-slate-700'
+            }`}
           >
             <Plus className="w-4 h-4" />
           </button>
@@ -271,34 +343,66 @@ export const RedeemSection: React.FC<RedeemSectionProps> = ({
 
         {/* Quick pick chips */}
         <div className="flex items-center gap-2 mt-3 flex-wrap">
-          {quickPicks.map((amount) => (
-            <button
-              key={amount}
-              onClick={() => {
-                soundEffects.playTick(1.0);
-                setMinutesToRedeem(Math.min(currentBalance, amount));
-              }}
-              disabled={amount > currentBalance}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold font-mono transition-all ${
-                minutesToRedeem === amount
-                  ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/20'
-                  : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700 border border-slate-700/60 disabled:opacity-40 disabled:cursor-not-allowed'
-              }`}
-            >
-              {amount} min
-            </button>
-          ))}
+          {quickPicks.map((amount) => {
+            const hasEnough = amount <= currentBalance;
+            return (
+              <button
+                key={amount}
+                type="button"
+                onClick={() => {
+                  setMinutesToRedeem(amount);
+                  if (!hasEnough) {
+                    soundEffects.playError();
+                    setVoucherError(
+                      `Saldo insuficiente para ${amount} min: actualmente solo tienes ${currentBalance} minutos disponibles.`
+                    );
+                  } else {
+                    soundEffects.playTick(1.0);
+                    setVoucherError(null);
+                  }
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold font-mono transition-all cursor-pointer active:scale-95 ${
+                  minutesToRedeem === amount
+                    ? hasEnough
+                      ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/20'
+                      : 'bg-rose-950/70 text-rose-300 border border-rose-500/60 font-bold'
+                    : hasEnough
+                    ? 'bg-slate-800/90 text-slate-300 hover:bg-slate-700 border border-slate-700/60'
+                    : 'bg-slate-900/70 text-slate-500 border border-slate-800 hover:border-rose-500/40 hover:text-rose-300'
+                }`}
+              >
+                {amount} min
+              </button>
+            );
+          })}
 
           <button
+            type="button"
             onClick={() => {
-              soundEffects.playTick(1.2);
+              if (currentBalance <= 0) {
+                soundEffects.playError();
+                setVoucherError(
+                  'Aún no tienes minutos disponibles para canjear. ¡Gira la ruleta o visita la sala para sumar minutos!'
+                );
+                return;
+              }
               setMinutesToRedeem(currentBalance);
+              if (currentBalance < 5) {
+                soundEffects.playError();
+                setVoucherError(
+                  `Tienes ${currentBalance} min disponibles. El mínimo para generar un cupón QR es de 5 minutos.`
+                );
+                return;
+              }
+              soundEffects.playTick(1.2);
+              setVoucherError(null);
             }}
-            disabled={currentBalance <= 0}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              minutesToRedeem === currentBalance && currentBalance > 0
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-95 ${
+              minutesToRedeem === currentBalance && currentBalance >= 5
                 ? 'bg-emerald-400 text-slate-950 shadow-md shadow-emerald-400/20'
-                : 'bg-slate-800 text-emerald-400 hover:bg-slate-700 border border-emerald-900/40 disabled:opacity-40'
+                : currentBalance > 0
+                ? 'bg-slate-800 text-emerald-400 hover:bg-slate-700 border border-emerald-900/40'
+                : 'bg-slate-900/70 text-slate-500 border border-slate-800 hover:border-rose-500/40 hover:text-rose-300'
             }`}
           >
             Canjear Todo ({currentBalance}m)
@@ -308,38 +412,41 @@ export const RedeemSection: React.FC<RedeemSectionProps> = ({
         {/* Breakdown bar */}
         <div className="mt-3 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400 font-mono">
           <span>Saldo restante estimado:</span>
-          <span className="font-bold text-slate-200">{projectedRemaining} Minutos</span>
+          <span
+            className={`font-bold ${
+              minutesToRedeem > currentBalance ? 'text-rose-400' : 'text-slate-200'
+            }`}
+          >
+            {minutesToRedeem > currentBalance
+              ? `Saldo insuficiente (${currentBalance}m disp.)`
+              : `${projectedRemaining} Minutos`}
+          </span>
         </div>
       </div>
 
       {voucherError && (
-        <div className="mt-3 flex items-center gap-2 p-2.5 rounded-xl bg-rose-950/50 border border-rose-800/60 text-rose-300 text-xs">
-          <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
-          <span>{voucherError}</span>
+        <div className="mt-3 flex items-start gap-2 p-3 rounded-xl bg-rose-950/60 border border-rose-500/50 text-rose-200 text-xs animate-in fade-in duration-150">
+          <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+          <span className="leading-relaxed">{voucherError}</span>
         </div>
       )}
 
       {/* Generate Button */}
       <button
+        type="button"
         onClick={handleCreateVoucher}
-        disabled={
-          isSyncingBalance ||
-          isCreatingVoucher ||
-          currentBalance < 5 ||
-          minutesToRedeem < 5 ||
-          minutesToRedeem > currentBalance
-        }
-        className={`mt-4 w-full py-3.5 px-6 rounded-xl font-extrabold text-sm tracking-wide flex items-center justify-center gap-2.5 transition-all shadow-lg ${
+        disabled={isCreatingVoucher}
+        className={`mt-4 w-full py-3.5 px-6 rounded-xl font-extrabold text-sm tracking-wide flex items-center justify-center gap-2.5 transition-all shadow-lg cursor-pointer active:scale-[0.98] ${
           !isSyncingBalance &&
           !isCreatingVoucher &&
           currentBalance >= 5 &&
           minutesToRedeem >= 5 &&
           minutesToRedeem <= currentBalance
-            ? 'bg-gradient-to-r from-cyan-500 via-teal-400 to-emerald-400 text-slate-950 hover:brightness-110 active:scale-[0.98] glow-cyan cursor-pointer'
-            : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/60'
-        }`}
+            ? 'bg-gradient-to-r from-cyan-500 via-teal-400 to-emerald-400 text-slate-950 hover:brightness-110 glow-cyan'
+            : 'bg-slate-800/90 text-slate-300 hover:bg-slate-800 border border-slate-700/80'
+        } disabled:opacity-60`}
       >
-        <QrCode className="w-4 h-4 text-slate-950" />
+        <QrCode className="w-4 h-4" />
         <span>
           {isSyncingBalance
             ? 'GUARDANDO SALDO EN BASE DE DATOS...'
@@ -347,7 +454,7 @@ export const RedeemSection: React.FC<RedeemSectionProps> = ({
             ? 'GENERANDO Y GUARDANDO CUPÓN...'
             : 'GENERAR CÓDIGO QR DE CANJE'}
         </span>
-        <ArrowRight className="w-4 h-4 text-slate-950" />
+        <ArrowRight className="w-4 h-4" />
       </button>
 
       {/* QR Code Digital Voucher Modal or Transformed Real-Time Success Receipt */}
