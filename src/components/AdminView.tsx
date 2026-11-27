@@ -39,7 +39,12 @@ import {
   saveStoredVouchers,
   getDynamicDailyStoreCode,
 } from '../utils/storage';
-import { isCurrentCalendarMonth, getCurrentMonthName } from '../utils/firebase';
+import {
+  isCurrentCalendarMonth,
+  getCurrentMonthName,
+  fetchCloudVoucher,
+} from '../utils/firebase';
+import { resolveVoucherOwnerFresh } from '../utils/auth';
 
 interface AdminViewProps {
   user: UserProfile;
@@ -47,7 +52,10 @@ interface AdminViewProps {
   transactions: Transaction[];
   allAccounts?: Record<string, UserAccount>;
   dailyStoreCode: string;
-  onConfirmRedemption: (voucher: RedeemVoucher) => void;
+  onConfirmRedemption: (
+    voucher: RedeemVoucher,
+    resolvedOwner?: UserAccount | null
+  ) => Promise<void> | void;
   initialSelectedVoucher?: RedeemVoucher | null;
   onSwitchToClientView?: () => void;
   onRefreshAccounts?: () => Promise<void> | void;
@@ -74,6 +82,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [manualCode, setManualCode] = useState<string>('');
   const [searchError, setSearchError] = useState<string | null>(null);
   const [selectedVoucher, setSelectedVoucher] = useState<RedeemVoucher | null>(null);
+  const [ownerLiveAccount, setOwnerLiveAccount] = useState<UserAccount | null>(null);
+  const [loadingOwnerBalance, setLoadingOwnerBalance] = useState<boolean>(false);
+  const [isSearchingCode, setIsSearchingCode] = useState<boolean>(false);
+  const [isConfirmingRedemption, setIsConfirmingRedemption] = useState<boolean>(false);
+  const [redemptionError, setRedemptionError] = useState<string | null>(null);
   const [successReceipt, setSuccessReceipt] = useState<{
     code: string;
     userName: string;
@@ -88,30 +101,49 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const scanLoopRef = useRef<number | null>(null);
+  const resolvingScanRef = useRef<boolean>(false);
 
   // Normalize code for resilient matching (removes hyphens, spaces, lowercasing)
   const normalize = (codeStr: string) =>
     codeStr.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-  // Robust voucher search across memory, props, and localStorage
-  const findVoucher = useCallback(
-    (input: string): RedeemVoucher | null => {
+  // Live voucher lookup directly from Firebase first, with local fallback and QR JSON parsing
+  const findVoucherLive = useCallback(
+    async (input: string): Promise<RedeemVoucher | null> => {
       if (!input) return null;
       const cleanInput = input.trim();
 
       // 1. Try parsing JSON payload if input is from a QR string
       let targetCode = cleanInput;
+      let qrPayload: {
+        voucherCode?: string;
+        code?: string;
+        userId?: string;
+        userKey?: string;
+        userName?: string;
+        minutes?: number;
+        createdAt?: number;
+        expiresAt?: number;
+      } | null = null;
+
       try {
         const parsed = JSON.parse(cleanInput);
-        if (parsed.voucherCode) targetCode = parsed.voucherCode;
-        else if (parsed.code) targetCode = parsed.code;
+        if (parsed && typeof parsed === 'object') {
+          qrPayload = parsed;
+          if (parsed.voucherCode) targetCode = parsed.voucherCode;
+          else if (parsed.code) targetCode = parsed.code;
+        }
       } catch {
         // Raw string code
       }
 
       const targetNorm = normalize(targetCode);
 
-      // 2. Search in current props list
+      // 2. Always query Firebase directly first so we get latest voucher status & exact minutes
+      const cloudVoucher = await fetchCloudVoucher(targetCode);
+      if (cloudVoucher) return cloudVoucher;
+
+      // 3. Search in current props list
       const fromProps = vouchers.find(
         (v) =>
           normalize(v.code) === targetNorm ||
@@ -120,7 +152,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       );
       if (fromProps) return fromProps;
 
-      // 3. Search in latest localStorage
+      // 4. Search in latest localStorage
       const stored = loadStoredVouchers();
       const fromStorage = stored.find(
         (v) =>
@@ -130,26 +162,55 @@ export const AdminView: React.FC<AdminViewProps> = ({
       );
       if (fromStorage) return fromStorage;
 
-      // 4. Auto-resolve if code follows SJD format (e.g. SJD-64XS-5)
-      if (targetNorm.startsWith('SJD') || targetNorm.length >= 6) {
-        const generatedVoucher: RedeemVoucher = {
-          id: `vch_${Date.now()}`,
-          code: targetCode.toUpperCase(),
-          userId: user.id,
-          userName: user.name,
-          minutes: 30,
-          createdAt: Date.now(),
-          expiresAt: Date.now() + 15 * 60 * 1000,
+      // 5. Reconstruct from signed QR payload if valid QR data was scanned directly
+      if (qrPayload && qrPayload.voucherCode && qrPayload.minutes && qrPayload.userName) {
+        const reconstructed: RedeemVoucher = {
+          id: `vch_${qrPayload.createdAt || Date.now()}`,
+          code: String(qrPayload.voucherCode).toUpperCase(),
+          userId: qrPayload.userId || '',
+          userKey: qrPayload.userKey || qrPayload.userName,
+          userName: qrPayload.userName,
+          minutes: Number(qrPayload.minutes),
+          createdAt: Number(qrPayload.createdAt || Date.now()),
+          expiresAt: Number(qrPayload.expiresAt || Date.now() + 15 * 60 * 1000),
           status: 'pending',
         };
-        saveStoredVouchers([generatedVoucher, ...stored]);
-        return generatedVoucher;
+        return reconstructed;
       }
 
       return null;
     },
-    [vouchers, user]
+    [vouchers]
   );
+
+  // Whenever a voucher is selected, fetch the owner's latest live balance directly from Firebase
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedVoucher) {
+      setOwnerLiveAccount(null);
+      setRedemptionError(null);
+      setLoadingOwnerBalance(false);
+      return;
+    }
+
+    setLoadingOwnerBalance(true);
+    setRedemptionError(null);
+    resolveVoucherOwnerFresh(selectedVoucher)
+      .then((freshAcc) => {
+        if (!cancelled) {
+          setOwnerLiveAccount(freshAcc);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingOwnerBalance(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedVoucher]);
 
   // Generate poster QR pointing directly to the official public production URL
   useEffect(() => {
@@ -223,7 +284,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
       const video = videoRef.current;
       const now = Date.now();
 
-      if (video.readyState >= 2 && video.videoWidth > 0 && now - lastScanTime > 120) {
+      if (
+        video.readyState >= 2 &&
+        video.videoWidth > 0 &&
+        now - lastScanTime > 150 &&
+        !resolvingScanRef.current
+      ) {
         lastScanTime = now;
 
         // 1. Try native BarcodeDetector if available
@@ -238,13 +304,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
             const barcodes = await barcodeDetector.detect(video);
             if (barcodes && barcodes.length > 0 && active) {
               const raw = barcodes[0].rawValue;
-              const matched = findVoucher(raw);
-              if (matched && matched.status === 'pending') {
-                soundEffects.playBeep();
-                setSelectedVoucher(matched);
-                setSearchError(null);
-                stopCamera();
-                return;
+              resolvingScanRef.current = true;
+              try {
+                const matched = await findVoucherLive(raw);
+                if (matched && active) {
+                  if (matched.status === 'redeemed') {
+                    soundEffects.playError();
+                    setSearchError(`El cupón ${matched.code} ya fue canjeado anteriormente.`);
+                    stopCamera();
+                    return;
+                  }
+                  soundEffects.playBeep();
+                  setSelectedVoucher(matched);
+                  setSearchError(null);
+                  stopCamera();
+                  return;
+                }
+              } finally {
+                resolvingScanRef.current = false;
               }
             }
           } catch {
@@ -253,7 +330,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         }
 
         // 2. Robust cross-browser jsQR decoder fallback
-        if (active) {
+        if (active && !resolvingScanRef.current) {
           try {
             if (!canvas) {
               canvas = document.createElement('canvas');
@@ -269,13 +346,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
               });
               if (qrCode && qrCode.data && active) {
                 const raw = qrCode.data;
-                const matched = findVoucher(raw);
-                if (matched && matched.status === 'pending') {
-                  soundEffects.playBeep();
-                  setSelectedVoucher(matched);
-                  setSearchError(null);
-                  stopCamera();
-                  return;
+                resolvingScanRef.current = true;
+                try {
+                  const matched = await findVoucherLive(raw);
+                  if (matched && active) {
+                    if (matched.status === 'redeemed') {
+                      soundEffects.playError();
+                      setSearchError(`El cupón ${matched.code} ya fue canjeado anteriormente.`);
+                      stopCamera();
+                      return;
+                    }
+                    soundEffects.playBeep();
+                    setSelectedVoucher(matched);
+                    setSearchError(null);
+                    stopCamera();
+                    return;
+                  }
+                } finally {
+                  resolvingScanRef.current = false;
                 }
               }
             }
@@ -300,7 +388,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         cancelAnimationFrame(scanLoopRef.current);
       }
     };
-  }, [cameraActive, findVoucher, stopCamera]);
+  }, [cameraActive, findVoucherLive, stopCamera]);
 
   // Handle start camera with rear facingMode fallback
   const startCamera = async () => {
@@ -348,57 +436,112 @@ export const AdminView: React.FC<AdminViewProps> = ({
     };
   }, []);
 
-  // Handle manual code search
-  const handleSearchManual = () => {
+  // Handle manual code search (always checks Firebase directly first)
+  const handleSearchManual = async () => {
     setSearchError(null);
+    setRedemptionError(null);
     const code = manualCode.trim();
-    if (!code) return;
+    if (!code || isSearchingCode) return;
 
     soundEffects.playTick(1.0);
-    const found = findVoucher(code);
+    setIsSearchingCode(true);
+    try {
+      const found = await findVoucherLive(code);
 
-    if (found) {
-      soundEffects.playBeep();
-      setSelectedVoucher(found);
-      setManualCode('');
-    } else {
-      soundEffects.playError();
-      setSearchError(`No se encontró ningún cupón con el código "${code}". Verifica el código escrito en la pantalla del cliente.`);
+      if (found) {
+        if (found.status === 'redeemed') {
+          soundEffects.playError();
+          setSearchError(`El cupón "${found.code}" ya fue canjeado anteriormente.`);
+          return;
+        }
+        soundEffects.playBeep();
+        setSelectedVoucher(found);
+        setManualCode('');
+      } else {
+        soundEffects.playError();
+        setSearchError(
+          `No se encontró ningún cupón activo con el código "${code}". Verifica el código escrito en la pantalla del cliente.`
+        );
+      }
+    } finally {
+      setIsSearchingCode(false);
     }
   };
 
-  // Confirm redemption
-  const handleConfirmAndDeduct = () => {
-    if (!selectedVoucher) return;
+  // Confirm redemption: ALWAYS fetches fresh balance from database at confirmation time
+  const handleConfirmAndDeduct = async () => {
+    if (!selectedVoucher || isConfirmingRedemption) return;
 
-    if (user.minutesBalance < selectedVoucher.minutes) {
-      soundEffects.playError();
-      alert('Error: El cliente no posee suficiente saldo de minutos para cubrir este canje.');
-      return;
-    }
+    setIsConfirmingRedemption(true);
+    setRedemptionError(null);
 
-    soundEffects.playSuccess();
     try {
-      confetti({
-        particleCount: 85,
-        spread: 65,
-        origin: { y: 0.6 },
-        colors: ['#06b6d4', '#10b981'],
+      // 1. Check live voucher status in Firebase to prevent double-redemption
+      const liveVoucher = await fetchCloudVoucher(selectedVoucher.code);
+      if (liveVoucher && liveVoucher.status === 'redeemed') {
+        soundEffects.playError();
+        setRedemptionError(
+          `Este cupón (${selectedVoucher.code}) ya fue canjeado previamente en caja.`
+        );
+        return;
+      }
+
+      // 2. Read the customer's actual up-to-date balance directly from Firebase (NO stale cache)
+      const freshOwner = await resolveVoucherOwnerFresh(selectedVoucher);
+      if (!freshOwner) {
+        soundEffects.playError();
+        setRedemptionError(
+          `No se encontró la cuenta del cliente (${selectedVoucher.userName}) en la base de datos. Verifica la conexión con Firebase antes de confirmar.`
+        );
+        return;
+      }
+
+      setOwnerLiveAccount(freshOwner);
+      const actualBalance = freshOwner.profile?.minutesBalance ?? 0;
+
+      // 3. Validate against live DB balance and report exact available minutes if insufficient
+      if (actualBalance < selectedVoucher.minutes) {
+        soundEffects.playError();
+        setRedemptionError(
+          `Saldo insuficiente: ${freshOwner.displayName || freshOwner.username} (@${freshOwner.username}) solicitó canjear ${selectedVoucher.minutes} min, pero actualmente solo tiene ${actualBalance} minutos disponibles en su cuenta.`
+        );
+        return;
+      }
+
+      // 4. Valid: deduct from target user in Firebase & issue receipt
+      await onConfirmRedemption(selectedVoucher, freshOwner);
+
+      soundEffects.playSuccess();
+      try {
+        confetti({
+          particleCount: 85,
+          spread: 65,
+          origin: { y: 0.6 },
+          colors: ['#06b6d4', '#10b981'],
+        });
+      } catch {
+        // Ignore
+      }
+
+      const remaining = Math.max(0, actualBalance - selectedVoucher.minutes);
+      setSuccessReceipt({
+        code: selectedVoucher.code,
+        userName: freshOwner.displayName || selectedVoucher.userName,
+        minutes: selectedVoucher.minutes,
+        remaining,
       });
-    } catch {
-      // Ignore
+
+      setSelectedVoucher(null);
+      setOwnerLiveAccount(null);
+    } catch (err) {
+      console.error('Error confirming redemption:', err);
+      soundEffects.playError();
+      setRedemptionError(
+        'Ocurrió un error al consultar o actualizar la base de datos. Intenta de nuevo.'
+      );
+    } finally {
+      setIsConfirmingRedemption(false);
     }
-
-    const remaining = user.minutesBalance - selectedVoucher.minutes;
-    setSuccessReceipt({
-      code: selectedVoucher.code,
-      userName: selectedVoucher.userName,
-      minutes: selectedVoucher.minutes,
-      remaining,
-    });
-
-    onConfirmRedemption(selectedVoucher);
-    setSelectedVoucher(null);
   };
 
   const handleCopyPosterUrl = () => {
@@ -693,10 +836,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
                   <button
                     onClick={handleSearchManual}
-                    className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 border border-slate-700"
+                    disabled={isSearchingCode}
+                    className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 border border-slate-700 disabled:opacity-50"
                   >
                     <Search className="w-3.5 h-3.5" />
-                    <span>Buscar</span>
+                    <span>{isSearchingCode ? 'Buscando...' : 'Buscar'}</span>
                   </button>
                 </div>
 
@@ -737,43 +881,69 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         Nombre del Cliente
                       </span>
                       <span className="text-base font-extrabold text-white">
-                        {selectedVoucher.userName}
+                        {ownerLiveAccount?.displayName || selectedVoucher.userName}
                       </span>
                       <span className="text-[11px] text-slate-500 block font-mono">
-                        ID: {selectedVoucher.userId}
+                        {ownerLiveAccount
+                          ? `@${ownerLiveAccount.username} · ID: ${ownerLiveAccount.id}`
+                          : `ID: ${selectedVoucher.userId}`}
                       </span>
                     </div>
 
-                    {/* Balance comparison */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="bg-slate-900/90 rounded-xl p-3 border border-slate-800">
-                        <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                          Saldo Actual
-                        </span>
-                        <span className="text-xl font-black text-slate-200 font-mono">
-                          {user.minutesBalance}m
-                        </span>
-                      </div>
+                    {/* Balance comparison (live from Firebase for this specific user) */}
+                    {(() => {
+                      const liveOwnerBalance = ownerLiveAccount?.profile?.minutesBalance;
+                      return (
+                        <>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="bg-slate-900/90 rounded-xl p-3 border border-slate-800">
+                              <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                                Saldo Actual en BD
+                              </span>
+                              <span className="text-xl font-black text-slate-200 font-mono">
+                                {loadingOwnerBalance
+                                  ? '...'
+                                  : liveOwnerBalance !== undefined
+                                  ? `${liveOwnerBalance}m`
+                                  : 'N/D'}
+                              </span>
+                            </div>
 
-                      <div className="bg-rose-950/30 rounded-xl p-3 border border-rose-900/40">
-                        <span className="text-[10px] text-rose-300 uppercase font-semibold block">
-                          Minutos a Canjear
-                        </span>
-                        <span className="text-xl font-black text-rose-400 font-mono">
-                          -{selectedVoucher.minutes}m
-                        </span>
-                      </div>
-                    </div>
+                            <div className="bg-rose-950/30 rounded-xl p-3 border border-rose-900/40">
+                              <span className="text-[10px] text-rose-300 uppercase font-semibold block">
+                                Minutos a Canjear
+                              </span>
+                              <span className="text-xl font-black text-rose-400 font-mono">
+                                -{selectedVoucher.minutes}m
+                              </span>
+                            </div>
+                          </div>
 
-                    {/* Projected new balance */}
-                    <div className="bg-slate-900/60 rounded-xl p-3 border border-slate-800 flex items-center justify-between">
-                      <span className="text-xs text-slate-400 font-medium">
-                        Saldo Restante tras Canje:
-                      </span>
-                      <span className="font-mono font-black text-base text-emerald-400">
-                        {Math.max(0, user.minutesBalance - selectedVoucher.minutes)} Minutos
-                      </span>
-                    </div>
+                          {/* Projected new balance */}
+                          <div className="bg-slate-900/60 rounded-xl p-3 border border-slate-800 flex items-center justify-between">
+                            <span className="text-xs text-slate-400 font-medium">
+                              Saldo Restante tras Canje:
+                            </span>
+                            <span
+                              className={`font-mono font-black text-base ${
+                                liveOwnerBalance !== undefined &&
+                                liveOwnerBalance < selectedVoucher.minutes
+                                  ? 'text-rose-400'
+                                  : 'text-emerald-400'
+                              }`}
+                            >
+                              {loadingOwnerBalance
+                                ? 'Consultando...'
+                                : liveOwnerBalance !== undefined
+                                ? liveOwnerBalance < selectedVoucher.minutes
+                                  ? `Insuficiente (tiene ${liveOwnerBalance} min)`
+                                  : `${liveOwnerBalance - selectedVoucher.minutes} Minutos`
+                                : 'Pendiente de validar'}
+                            </span>
+                          </div>
+                        </>
+                      );
+                    })()}
 
                     {/* Ticket code */}
                     <div className="text-center py-1">
@@ -784,16 +954,28 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         </strong>
                       </span>
                     </div>
+
+                    {redemptionError && (
+                      <div className="flex items-start gap-2 text-xs text-rose-300 bg-rose-950/60 border border-rose-500/50 p-3 rounded-xl">
+                        <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                        <span className="leading-relaxed">{redemptionError}</span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Botón destacado: Confirmar y Descontar Minutos */}
                   <div className="mt-5 space-y-2">
                     <button
                       onClick={handleConfirmAndDeduct}
-                      className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-500 text-slate-950 font-black text-sm tracking-wide shadow-lg shadow-emerald-500/25 hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer glow-emerald"
+                      disabled={isConfirmingRedemption || loadingOwnerBalance}
+                      className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-500 text-slate-950 font-black text-sm tracking-wide shadow-lg shadow-emerald-500/25 hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer glow-emerald disabled:opacity-50"
                     >
                       <CheckCircle className="w-5 h-5 text-slate-950" />
-                      <span>CONFIRMAR Y DESCONTAR MINUTOS</span>
+                      <span>
+                        {isConfirmingRedemption
+                          ? 'VERIFICANDO SALDO EN BD...'
+                          : 'CONFIRMAR Y DESCONTAR MINUTOS'}
+                      </span>
                     </button>
 
                     <button

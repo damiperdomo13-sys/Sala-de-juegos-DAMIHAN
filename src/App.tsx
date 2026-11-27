@@ -55,6 +55,7 @@ import {
   subscribeToAllAccounts,
   getLocalAccounts,
   fetchAllAccounts,
+  resolveVoucherOwnerFresh,
 } from './utils/auth';
 import { Navbar } from './components/Navbar';
 import { ClientView } from './components/ClientView';
@@ -95,6 +96,8 @@ export default function App() {
   // Dynamic daily store code based on calendar date (updates automatically every day at 00:00)
   const [dailyStoreCode] = useState<string>(() => getDynamicDailyStoreCode(new Date()));
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [isSyncingBalance, setIsSyncingBalance] = useState<boolean>(false);
+  const pendingSyncPromiseRef = useRef<Promise<void> | null>(null);
 
   // Ref to hold current state snapshot for cloud sync
   const stateRef = useRef({
@@ -309,37 +312,67 @@ export default function App() {
       saveLastSpinDate(updatedSpinDate);
       saveLastCheckinTimestamp(updatedCheckinTs);
 
-      // If user is authenticated, persist to their individual Firebase document
-      if (cur.currentUserAccount) {
-        const updatedAccount: UserAccount = {
-          ...cur.currentUserAccount,
-          profile: updatedProfile,
-          tasks: updatedTasks,
-          transactions: updatedTxs,
-          lastSpinTimestamp: updatedSpinTs,
-          lastSpinDate: updatedSpinDate,
-          lastCheckinTimestamp: updatedCheckinTs,
-          ...(overrides.referralBonusAwarded !== undefined
-            ? { referralBonusAwarded: overrides.referralBonusAwarded }
-            : {}),
-          ...(overrides.phone ? { phone: overrides.phone } : {}),
-        };
-        setCurrentUserAccount(updatedAccount);
-        await saveAccountToCloud(updatedAccount);
-      }
-
-      // Also sync to general cloud state
-      syncStateToCloud({
+      // Synchronize ref immediately so consecutive saves or voucher generation always see latest balance
+      stateRef.current = {
+        ...stateRef.current,
         user: updatedProfile,
         tasks: updatedTasks,
         transactions: updatedTxs,
-        vouchers: cur.vouchers,
         lastSpinTimestamp: updatedSpinTs,
         lastSpinDate: updatedSpinDate,
         lastCheckinTimestamp: updatedCheckinTs,
-        updatedAt: Date.now(),
-        updatedBy: currentView,
-      });
+      };
+
+      const performCloudSave = async () => {
+        setIsSyncingBalance(true);
+        try {
+          // If user is authenticated, persist immediately to their individual Firebase document
+          if (cur.currentUserAccount) {
+            const updatedAccount: UserAccount = {
+              ...cur.currentUserAccount,
+              profile: updatedProfile,
+              tasks: updatedTasks,
+              transactions: updatedTxs,
+              lastSpinTimestamp: updatedSpinTs,
+              lastSpinDate: updatedSpinDate,
+              lastCheckinTimestamp: updatedCheckinTs,
+              ...(overrides.referralBonusAwarded !== undefined
+                ? { referralBonusAwarded: overrides.referralBonusAwarded }
+                : {}),
+              ...(overrides.phone ? { phone: overrides.phone } : {}),
+            };
+            stateRef.current.currentUserAccount = updatedAccount;
+            setCurrentUserAccount(updatedAccount);
+            setAllAccounts((prev) => ({
+              ...prev,
+              [updatedAccount.username]: updatedAccount,
+            }));
+            await saveAccountToCloud(updatedAccount);
+          }
+
+          // Also sync to general cloud state
+          await syncStateToCloud({
+            user: updatedProfile,
+            tasks: updatedTasks,
+            transactions: updatedTxs,
+            vouchers: cur.vouchers,
+            lastSpinTimestamp: updatedSpinTs,
+            lastSpinDate: updatedSpinDate,
+            lastCheckinTimestamp: updatedCheckinTs,
+            updatedAt: Date.now(),
+            updatedBy: currentView,
+          });
+        } finally {
+          setIsSyncingBalance(false);
+        }
+      };
+
+      const promise = performCloudSave();
+      pendingSyncPromiseRef.current = promise;
+      await promise;
+      if (pendingSyncPromiseRef.current === promise) {
+        pendingSyncPromiseRef.current = null;
+      }
     },
     [currentView]
   );
@@ -669,37 +702,82 @@ export default function App() {
     });
   };
 
-  // Create voucher from client - syncs to Firebase
-  const handleCreateVoucher = (voucher: RedeemVoucher) => {
+  // Create voucher from client - ensures balance is persisted in DB first, then saves voucher to Firebase
+  const handleCreateVoucher = async (
+    voucher: RedeemVoucher
+  ): Promise<{ ok: boolean; availableBalance?: number; message?: string }> => {
+    // 1. Wait for any in-flight minute credit / profile save to finish writing to DB
+    if (pendingSyncPromiseRef.current) {
+      await pendingSyncPromiseRef.current;
+    }
+
+    const cur = stateRef.current;
+    const activeAcc = cur.currentUserAccount;
+
+    // 2. Ensure latest client balance is flushed to Firebase right now before creating the voucher
+    if (activeAcc) {
+      const latestAccount: UserAccount = {
+        ...activeAcc,
+        profile: cur.user,
+        tasks: cur.tasks,
+        transactions: cur.transactions,
+        lastSpinTimestamp: cur.lastSpinTimestamp,
+        lastSpinDate: cur.lastSpinDate,
+        lastCheckinTimestamp: cur.lastCheckinTimestamp,
+      };
+      await saveAccountToCloud(latestAccount);
+
+      const dbAccount = await fetchUserAccount(activeAcc.username);
+      const dbBalance = dbAccount?.profile?.minutesBalance ?? cur.user.minutesBalance;
+      if (dbBalance < voucher.minutes) {
+        return {
+          ok: false,
+          availableBalance: dbBalance,
+          message: `Saldo insuficiente en la base de datos: solicitaste ${voucher.minutes} min, pero solo tienes ${dbBalance} minutos disponibles.`,
+        };
+      }
+    }
+
     const enrichedVoucher: RedeemVoucher = {
       ...voucher,
-      userKey: currentUserAccount?.username || voucher.userName,
+      userKey: activeAcc?.username || voucher.userKey || voucher.userName,
     };
 
-    setVouchers((prev) => {
-      const updated = [
-        enrichedVoucher,
-        ...prev.filter((v) => v.id !== voucher.id && v.code !== voucher.code),
-      ];
-      saveStoredVouchers(updated);
-      syncVoucherToCloud(enrichedVoucher);
-      return updated;
-    });
+    const updatedList = [
+      enrichedVoucher,
+      ...stateRef.current.vouchers.filter(
+        (v) => v.id !== voucher.id && v.code !== voucher.code
+      ),
+    ];
+    setVouchers(updatedList);
+    saveStoredVouchers(updatedList);
+    await syncVoucherToCloud(enrichedVoucher);
+
+    return { ok: true };
   };
 
-  // Confirm redemption and deduct minutes in Admin view
-  const handleConfirmRedemption = async (voucher: RedeemVoucher) => {
+  // Confirm redemption and deduct minutes directly from the voucher owner's Firebase account
+  const handleConfirmRedemption = async (
+    voucher: RedeemVoucher,
+    resolvedOwner?: UserAccount | null
+  ) => {
     const now = Date.now();
-    const curUser = stateRef.current.user;
+    const targetOwner = resolvedOwner || (await resolveVoucherOwnerFresh(voucher));
 
-    // Deduct from balance
-    const updatedUser: UserProfile = {
-      ...curUser,
-      minutesBalance: Math.max(0, curUser.minutesBalance - voucher.minutes),
+    const newTx: Transaction = {
+      id: `tx_${now}`,
+      type: 'redeem',
+      title: `Canje de Minutos en ${STORE_NAME}`,
+      subtitle: `Voucher: ${voucher.code} · ${targetOwner?.displayName || voucher.userName}`,
+      minutes: -voucher.minutes,
+      timestamp: now,
+      voucherCode: voucher.code,
+      status: 'completed',
+      username: targetOwner?.username || voucher.userKey || voucher.userName,
+      userName: targetOwner?.displayName || voucher.userName,
     };
-    setUser(updatedUser);
 
-    // Update voucher status across memory and storage
+    // Update voucher status across memory, storage, and Firebase
     const updatedVouchers = stateRef.current.vouchers.map((v) =>
       v.id === voucher.id || v.code === voucher.code
         ? { ...v, status: 'redeemed' as const, redeemedAt: now }
@@ -707,28 +785,50 @@ export default function App() {
     );
     setVouchers(updatedVouchers);
     saveStoredVouchers(updatedVouchers);
+    await confirmCloudVoucher(voucher);
+    await recordGlobalTransaction(newTx);
 
-    // Record transaction
-    const newTx: Transaction = {
-      id: `tx_${now}`,
-      type: 'redeem',
-      title: `Canje de Minutos en ${STORE_NAME}`,
-      subtitle: `Voucher: ${voucher.code} · ${voucher.userName}`,
-      minutes: -voucher.minutes,
-      timestamp: now,
-      voucherCode: voucher.code,
-      status: 'completed',
-      username: voucher.userKey || voucher.userName,
-      userName: voucher.userName,
+    if (targetOwner) {
+      const currentOwnerBalance = targetOwner.profile?.minutesBalance ?? 0;
+      const updatedOwnerProfile: UserProfile = {
+        ...targetOwner.profile,
+        minutesBalance: Math.max(0, currentOwnerBalance - voucher.minutes),
+      };
+      const updatedOwnerTxs = [newTx, ...(targetOwner.transactions || [])];
+      const updatedOwnerAccount: UserAccount = {
+        ...targetOwner,
+        profile: updatedOwnerProfile,
+        transactions: updatedOwnerTxs,
+      };
+
+      // Persist deducted balance to the target user's Firebase document immediately
+      await saveAccountToCloud(updatedOwnerAccount);
+      setAllAccounts((prev) => ({
+        ...prev,
+        [updatedOwnerAccount.username]: updatedOwnerAccount,
+      }));
+
+      // If this customer happens to be the active browser session, sync local state too
+      if (stateRef.current.currentUserAccount?.username === updatedOwnerAccount.username) {
+        setCurrentUserAccount(updatedOwnerAccount);
+        setUser(updatedOwnerProfile);
+        setTransactions(updatedOwnerTxs);
+        saveStoredUser(updatedOwnerProfile);
+        saveStoredTransactions(updatedOwnerTxs);
+      }
+      return;
+    }
+
+    // Fallback for local-only unauthenticated demo mode
+    const curUser = stateRef.current.user;
+    const updatedUser: UserProfile = {
+      ...curUser,
+      minutesBalance: Math.max(0, curUser.minutesBalance - voucher.minutes),
     };
-    recordGlobalTransaction(newTx);
+    setUser(updatedUser);
     const updatedTxs = [newTx, ...stateRef.current.transactions];
     setTransactions(updatedTxs);
-
-    // Confirm centrally in Firebase
-    await confirmCloudVoucher(voucher);
-
-    syncAccountChanges({
+    await syncAccountChanges({
       profile: updatedUser,
       transactions: updatedTxs,
     });
@@ -783,6 +883,7 @@ export default function App() {
             onSpinWin={handleSpinWin}
             onClaimTask={handleClaimTask}
             onCreateVoucher={handleCreateVoucher}
+            isSyncingBalance={isSyncingBalance}
             onOpenAdminAccess={handleOpenAdminAccess}
           />
         ) : (

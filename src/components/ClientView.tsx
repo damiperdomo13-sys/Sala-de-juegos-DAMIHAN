@@ -36,7 +36,10 @@ interface ClientViewProps {
     taskTitle: string,
     metadata?: { phone?: string; birthDate?: string }
   ) => void;
-  onCreateVoucher: (voucher: RedeemVoucher) => void;
+  onCreateVoucher: (
+    voucher: RedeemVoucher
+  ) => Promise<{ ok: boolean; availableBalance?: number; message?: string } | void> | void;
+  isSyncingBalance?: boolean;
   onOpenAdminAccess?: () => void;
 }
 
@@ -52,6 +55,7 @@ export const ClientView: React.FC<ClientViewProps> = ({
   onSpinWin,
   onClaimTask,
   onCreateVoucher,
+  isSyncingBalance = false,
   onOpenAdminAccess,
 }) => {
   const [activeTab, setActiveTab] = useState<'all' | 'roulette' | 'tasks' | 'redeem'>('all');
@@ -377,7 +381,9 @@ export const ClientView: React.FC<ClientViewProps> = ({
             currentBalance={user.minutesBalance}
             userName={user.name}
             userId={user.id}
+            userKey={username}
             vouchers={vouchers}
+            isSyncingBalance={isSyncingBalance}
             onCreateVoucher={onCreateVoucher}
           />
         </div>

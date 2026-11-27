@@ -25,8 +25,12 @@ interface RedeemSectionProps {
   currentBalance: number;
   userName: string;
   userId: string;
+  userKey?: string;
   vouchers?: RedeemVoucher[];
-  onCreateVoucher: (voucher: RedeemVoucher) => void;
+  isSyncingBalance?: boolean;
+  onCreateVoucher: (
+    voucher: RedeemVoucher
+  ) => Promise<{ ok: boolean; availableBalance?: number; message?: string } | void> | void;
   onJumpToAdminWithVoucher?: (voucher: RedeemVoucher) => void;
 }
 
@@ -34,7 +38,9 @@ export const RedeemSection: React.FC<RedeemSectionProps> = ({
   currentBalance,
   userName,
   userId,
+  userKey,
   vouchers = [],
+  isSyncingBalance = false,
   onCreateVoucher,
   onJumpToAdminWithVoucher,
 }) => {
@@ -44,6 +50,8 @@ export const RedeemSection: React.FC<RedeemSectionProps> = ({
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copiedCode, setCopiedCode] = useState(false);
   const [timeRemaining, setTimeRemaining] = useState<number>(15 * 60); // 15 mins in seconds
+  const [isCreatingVoucher, setIsCreatingVoucher] = useState(false);
+  const [voucherError, setVoucherError] = useState<string | null>(null);
 
   // Preset quick picks
   const quickPicks = [15, 30, 45, 60];
@@ -63,6 +71,7 @@ export const RedeemSection: React.FC<RedeemSectionProps> = ({
       app: 'SALA_DE_JUEGOS_DAMIAN',
       voucherCode: activeVoucher.code,
       userId: activeVoucher.userId,
+      userKey: activeVoucher.userKey || userKey || userName,
       userName: activeVoucher.userName,
       minutes: activeVoucher.minutes,
       createdAt: activeVoucher.createdAt,
@@ -127,17 +136,24 @@ export const RedeemSection: React.FC<RedeemSectionProps> = ({
     }
   }, [vouchers, activeVoucher, redeemedSuccess]);
 
-  const handleCreateVoucher = () => {
+  const handleCreateVoucher = async () => {
+    if (isCreatingVoucher || isSyncingBalance) return;
+    setVoucherError(null);
+
     if (minutesToRedeem < 5 || minutesToRedeem > currentBalance) {
       soundEffects.playError();
+      setVoucherError(
+        `Saldo insuficiente: solicitaste ${minutesToRedeem} min, pero tienes ${currentBalance} minutos disponibles.`
+      );
       return;
     }
 
-    soundEffects.playBeep();
+    setIsCreatingVoucher(true);
     const newVoucher: RedeemVoucher = {
       id: `vch_${Date.now()}`,
       code: generateVoucherCode(),
       userId,
+      userKey: userKey || userName,
       userName,
       minutes: minutesToRedeem,
       createdAt: Date.now(),
@@ -145,9 +161,27 @@ export const RedeemSection: React.FC<RedeemSectionProps> = ({
       status: 'pending',
     };
 
-    setRedeemedSuccess(null);
-    setActiveVoucher(newVoucher);
-    onCreateVoucher(newVoucher);
+    try {
+      const result = await onCreateVoucher(newVoucher);
+      if (result && result.ok === false) {
+        soundEffects.playError();
+        setVoucherError(
+          result.message ||
+            `No puedes generar este cupón. Saldo disponible en base de datos: ${result.availableBalance ?? currentBalance} min.`
+        );
+        return;
+      }
+
+      soundEffects.playBeep();
+      setRedeemedSuccess(null);
+      setActiveVoucher(newVoucher);
+    } catch (err) {
+      console.error('Error creating voucher:', err);
+      soundEffects.playError();
+      setVoucherError('No se pudo guardar el cupón en la base de datos. Intenta nuevamente.');
+    } finally {
+      setIsCreatingVoucher(false);
+    }
   };
 
   const handleCopyCode = () => {
@@ -278,18 +312,41 @@ export const RedeemSection: React.FC<RedeemSectionProps> = ({
         </div>
       </div>
 
+      {voucherError && (
+        <div className="mt-3 flex items-center gap-2 p-2.5 rounded-xl bg-rose-950/50 border border-rose-800/60 text-rose-300 text-xs">
+          <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+          <span>{voucherError}</span>
+        </div>
+      )}
+
       {/* Generate Button */}
       <button
         onClick={handleCreateVoucher}
-        disabled={currentBalance < 5 || minutesToRedeem < 5 || minutesToRedeem > currentBalance}
+        disabled={
+          isSyncingBalance ||
+          isCreatingVoucher ||
+          currentBalance < 5 ||
+          minutesToRedeem < 5 ||
+          minutesToRedeem > currentBalance
+        }
         className={`mt-4 w-full py-3.5 px-6 rounded-xl font-extrabold text-sm tracking-wide flex items-center justify-center gap-2.5 transition-all shadow-lg ${
-          currentBalance >= 5 && minutesToRedeem >= 5 && minutesToRedeem <= currentBalance
+          !isSyncingBalance &&
+          !isCreatingVoucher &&
+          currentBalance >= 5 &&
+          minutesToRedeem >= 5 &&
+          minutesToRedeem <= currentBalance
             ? 'bg-gradient-to-r from-cyan-500 via-teal-400 to-emerald-400 text-slate-950 hover:brightness-110 active:scale-[0.98] glow-cyan cursor-pointer'
             : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/60'
         }`}
       >
         <QrCode className="w-4 h-4 text-slate-950" />
-        <span>GENERAR CÓDIGO QR DE CANJE</span>
+        <span>
+          {isSyncingBalance
+            ? 'GUARDANDO SALDO EN BASE DE DATOS...'
+            : isCreatingVoucher
+            ? 'GENERANDO Y GUARDANDO CUPÓN...'
+            : 'GENERAR CÓDIGO QR DE CANJE'}
+        </span>
         <ArrowRight className="w-4 h-4 text-slate-950" />
       </button>
 

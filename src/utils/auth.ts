@@ -1,4 +1,4 @@
-import { UserAccount, UserProfile, RewardTask, Transaction } from '../types';
+import { UserAccount, UserProfile, RewardTask, Transaction, RedeemVoucher } from '../types';
 import { createInitialUserProfile, INITIAL_TASKS, calculateUserLevel } from './storage';
 import { getFirebaseServices, recordGlobalTransaction } from './firebase';
 import { ref, get, set, onValue } from 'firebase/database';
@@ -119,6 +119,83 @@ export const fetchUserAccount = async (username: string): Promise<UserAccount | 
   // 2. Fallback to local accounts
   const localAccounts = getLocalAccounts();
   return localAccounts[clean] || null;
+};
+
+/**
+ * Resolves the voucher owner's live account directly from Firebase Realtime Database
+ * without relying on stale cached balances.
+ */
+export const resolveVoucherOwnerFresh = async (
+  voucher: RedeemVoucher
+): Promise<UserAccount | null> => {
+  const { db } = getFirebaseServices();
+
+  if (db) {
+    try {
+      // 1. Direct lookup by userKey if present
+      if (voucher.userKey) {
+        const cleanKey = sanitizeUsername(voucher.userKey);
+        if (cleanKey) {
+          const directSnap = await get(ref(db, `sala_damihan/users/${cleanKey}`));
+          if (directSnap.exists()) {
+            const acc = directSnap.val() as UserAccount;
+            if (acc && acc.username) {
+              saveAccountLocally(acc);
+              return acc;
+            }
+          }
+        }
+      }
+
+      // 2. Full live lookup in sala_damihan/users by userId or userName
+      const usersSnap = await get(ref(db, 'sala_damihan/users'));
+      if (usersSnap.exists()) {
+        const allUsers = Object.values(
+          (usersSnap.val() || {}) as Record<string, UserAccount>
+        );
+        const targetNameLower = (voucher.userName || '').trim().toLowerCase();
+        const targetUsernameSanitized = voucher.userName
+          ? sanitizeUsername(voucher.userName)
+          : '';
+
+        const matched = allUsers.find(
+          (acc) =>
+            acc &&
+            (acc.id === voucher.userId ||
+              acc.profile?.id === voucher.userId ||
+              (targetUsernameSanitized && acc.username === targetUsernameSanitized) ||
+              (targetNameLower &&
+                (acc.displayName || acc.profile?.name || '').trim().toLowerCase() ===
+                  targetNameLower))
+        );
+
+        if (matched) {
+          saveAccountLocally(matched);
+          return matched;
+        }
+      }
+
+      return null;
+    } catch (err) {
+      console.warn('Error resolving voucher owner from Firebase:', err);
+    }
+  }
+
+  // Offline / no-Firebase fallback to local storage accounts
+  const localAccounts = Object.values(getLocalAccounts());
+  const targetNameLower = (voucher.userName || '').trim().toLowerCase();
+  const targetKey = voucher.userKey ? sanitizeUsername(voucher.userKey) : '';
+  return (
+    localAccounts.find(
+      (acc) =>
+        (targetKey && acc.username === targetKey) ||
+        acc.id === voucher.userId ||
+        acc.profile?.id === voucher.userId ||
+        (targetNameLower &&
+          (acc.displayName || acc.profile?.name || '').trim().toLowerCase() ===
+            targetNameLower)
+    ) || null
+  );
 };
 
 /**

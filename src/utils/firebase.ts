@@ -301,12 +301,53 @@ export const syncVoucherToCloud = async (voucher: RedeemVoucher): Promise<boolea
 
   try {
     const voucherRef = ref(db, `sala_damihan/vouchers/${voucher.code}`);
-    await set(voucherRef, voucher);
+    const safeVoucher = JSON.parse(JSON.stringify(voucher));
+    await set(voucherRef, safeVoucher);
     return true;
   } catch (err) {
     console.warn('Error syncing voucher to cloud:', err);
     return false;
   }
+};
+
+/**
+ * Fetches a single voucher directly from Firebase (no stale cache)
+ */
+export const fetchCloudVoucher = async (codeOrInput: string): Promise<RedeemVoucher | null> => {
+  const { db } = getFirebaseServices();
+  if (!db || !codeOrInput) return null;
+
+  const clean = codeOrInput.trim().toUpperCase();
+  const normalize = (s: string) => s.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const targetNorm = normalize(clean);
+
+  try {
+    // 1. Direct key lookup
+    const directRef = ref(db, `sala_damihan/vouchers/${clean}`);
+    const directSnap = await get(directRef);
+    if (directSnap.exists()) {
+      return directSnap.val() as RedeemVoucher;
+    }
+
+    // 2. Normalized scan across vouchers collection
+    const allRef = ref(db, 'sala_damihan/vouchers');
+    const allSnap = await get(allRef);
+    if (allSnap.exists()) {
+      const val = allSnap.val() as Record<string, RedeemVoucher>;
+      const list = Object.values(val || {});
+      const matched = list.find(
+        (v) =>
+          normalize(v.code || '') === targetNorm ||
+          normalize(v.id || '') === targetNorm ||
+          (v.code || '').toUpperCase() === clean
+      );
+      if (matched) return matched;
+    }
+  } catch (err) {
+    console.warn('Error fetching voucher directly from Firebase:', err);
+  }
+
+  return null;
 };
 
 /**
