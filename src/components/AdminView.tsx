@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import {
@@ -6,9 +6,11 @@ import {
   CameraOff,
   Search,
   CheckCircle,
+  CheckCircle2,
   Clock,
   User,
   ShieldCheck,
+  ShieldAlert,
   TrendingDown,
   Check,
   X,
@@ -28,6 +30,7 @@ import {
   RefreshCw,
   ArrowLeft,
   Trophy,
+  Trash2,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { UserProfile, RedeemVoucher, Transaction, UserAccount } from '../types';
@@ -44,7 +47,12 @@ import {
   getCurrentMonthName,
   fetchCloudVoucher,
 } from '../utils/firebase';
-import { resolveVoucherOwnerFresh } from '../utils/auth';
+import {
+  resolveVoucherOwnerFresh,
+  analyzeDuplicateAccounts,
+  cleanupDuplicateAccounts,
+  DuplicateCleanupResult,
+} from '../utils/auth';
 
 interface AdminViewProps {
   user: UserProfile;
@@ -77,6 +85,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [hiddenPasswords, setHiddenPasswords] = useState<Record<string, boolean>>({});
   const [copiedAccountKey, setCopiedAccountKey] = useState<string | null>(null);
   const [refreshingAccounts, setRefreshingAccounts] = useState<boolean>(false);
+  const [isCleanupModalOpen, setIsCleanupModalOpen] = useState<boolean>(false);
+  const [isCleaningDuplicates, setIsCleaningDuplicates] = useState<boolean>(false);
+  const [cleanupError, setCleanupError] = useState<string | null>(null);
+  const [cleanupSummary, setCleanupSummary] = useState<DuplicateCleanupResult | null>(null);
   const [cameraActive, setCameraActive] = useState<boolean>(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [manualCode, setManualCode] = useState<string>('');
@@ -589,6 +601,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
     );
   });
 
+  const duplicateAnalysis = useMemo(
+    () => analyzeDuplicateAccounts(allAccounts || {}),
+    [allAccounts]
+  );
+
   const handleRefreshAccountsClick = async () => {
     if (!onRefreshAccounts || refreshingAccounts) return;
     setRefreshingAccounts(true);
@@ -597,6 +614,46 @@ export const AdminView: React.FC<AdminViewProps> = ({
       await onRefreshAccounts();
     } finally {
       setTimeout(() => setRefreshingAccounts(false), 400);
+    }
+  };
+
+  const handleOpenCleanupModal = async () => {
+    soundEffects.playTick(1.1);
+    setCleanupError(null);
+    setIsCleanupModalOpen(true);
+    if (onRefreshAccounts) {
+      try {
+        await onRefreshAccounts();
+      } catch {
+        // Ignore refresh error; modal will use latest available accounts
+      }
+    }
+  };
+
+  const handleExecuteDuplicateCleanup = async () => {
+    if (isCleaningDuplicates) return;
+    setIsCleaningDuplicates(true);
+    setCleanupError(null);
+    try {
+      const result = await cleanupDuplicateAccounts();
+      if (onRefreshAccounts) {
+        await onRefreshAccounts();
+      }
+      setCleanupSummary(result);
+      setIsCleanupModalOpen(false);
+      if (result.deletedCount > 0) {
+        soundEffects.playWin();
+      } else {
+        soundEffects.playTick(1.0);
+      }
+    } catch (err) {
+      console.error('Error cleaning duplicate accounts:', err);
+      soundEffects.playError();
+      setCleanupError(
+        'Ocurrió un error al eliminar las cuentas duplicadas de la base de datos. Intenta de nuevo.'
+      );
+    } finally {
+      setIsCleaningDuplicates(false);
     }
   };
 
@@ -1209,7 +1266,25 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleOpenCleanupModal}
+                  className={`py-2 px-3 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer border ${
+                    duplicateAnalysis.totalDuplicatesToDelete > 0
+                      ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/50 text-amber-300 shadow-sm'
+                      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+                  }`}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Limpiar Duplicados</span>
+                  {duplicateAnalysis.totalDuplicatesToDelete > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-mono text-[10px] font-black leading-none">
+                      {duplicateAnalysis.totalDuplicatesToDelete}
+                    </span>
+                  )}
+                </button>
+
                 {onRefreshAccounts && (
                   <button
                     type="button"
@@ -1259,6 +1334,85 @@ export const AdminView: React.FC<AdminViewProps> = ({
               )}
             </div>
           </div>
+
+          {/* Cleanup Summary Banner */}
+          {cleanupSummary && (
+            <div
+              className={`rounded-2xl p-4 sm:p-5 border shadow-lg animate-in fade-in duration-200 ${
+                cleanupSummary.deletedCount > 0
+                  ? 'bg-emerald-950/40 border-emerald-500/50'
+                  : 'bg-slate-900/90 border-slate-700'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                      cleanupSummary.deletedCount > 0
+                        ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'
+                        : 'bg-slate-800 border-slate-700 text-cyan-400'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1.5 text-xs">
+                    <h4 className="font-extrabold text-white text-sm">
+                      {cleanupSummary.deletedCount > 0
+                        ? `Limpieza completada: se ${
+                            cleanupSummary.deletedCount === 1 ? 'eliminó 1 cuenta duplicada' : `eliminaron ${cleanupSummary.deletedCount} cuentas duplicadas`
+                          }`
+                        : 'Base de datos limpia: no se eliminaron cuentas duplicadas'}
+                    </h4>
+                    <p className="text-slate-300">
+                      Se revisaron <strong className="text-white">{cleanupSummary.totalScanned}</strong> cuentas registradas.{' '}
+                      {cleanupSummary.deletedCount > 0
+                        ? `Se ${
+                            cleanupSummary.groupsCleaned === 1 ? 'conservó 1 cuenta original' : `conservaron ${cleanupSummary.groupsCleaned} cuentas originales`
+                          } y se depuraron las copias repetidas.`
+                        : 'No se encontraron cuentas con teléfono o contraseña repetidos.'}
+                    </p>
+
+                    {cleanupSummary.details.length > 0 && (
+                      <div className="pt-2 space-y-1.5">
+                        {cleanupSummary.details.map((item) => (
+                          <div
+                            key={item.keptUsername}
+                            className="bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2 text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-1"
+                          >
+                            <span>
+                              Conservada:{' '}
+                              <strong className="text-emerald-400 font-mono">
+                                @{item.keptUsername}
+                              </strong>{' '}
+                              <span className="text-slate-400">({item.keptName})</span>
+                            </span>
+                            <span className="text-rose-300 font-mono">
+                              Eliminadas: {item.deletedUsernames.map((u) => `@${u}`).join(', ')}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {cleanupSummary.errorCount > 0 && (
+                      <p className="text-rose-300 font-semibold">
+                        Nota: {cleanupSummary.errorCount} cuentas no pudieron eliminarse por error de red.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setCleanupSummary(null)}
+                  title="Cerrar resumen"
+                  className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Registered Accounts Cards Grid */}
           {filteredAccountsList.length === 0 ? (
@@ -1425,6 +1579,180 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {/* Duplicate Cleanup Confirmation Modal */}
+          {isCleanupModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
+              <div className="bg-[#0b101b] border border-amber-500/40 rounded-3xl p-5 sm:p-6 max-w-xl w-full shadow-2xl relative max-h-[90vh] flex flex-col">
+                <button
+                  type="button"
+                  onClick={() => !isCleaningDuplicates && setIsCleanupModalOpen(false)}
+                  disabled={isCleaningDuplicates}
+                  className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+
+                <div className="flex items-center gap-3 mb-4 pr-8">
+                  <div className="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
+                    <ShieldAlert className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h4 className="text-base sm:text-lg font-black text-white">
+                      Limpiar Cuentas Duplicadas
+                    </h4>
+                    <p className="text-xs text-slate-400">
+                      Revisión de teléfonos normalizados y contraseñas repetidas entre {duplicateAnalysis.totalAccounts} cuentas.
+                    </p>
+                  </div>
+                </div>
+
+                {duplicateAnalysis.totalDuplicatesToDelete === 0 ? (
+                  <div className="bg-emerald-950/30 border border-emerald-500/40 rounded-2xl p-5 text-center space-y-2 my-2">
+                    <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
+                    <h5 className="font-bold text-white text-sm">
+                      No se detectaron cuentas duplicadas
+                    </h5>
+                    <p className="text-xs text-slate-300">
+                      Todas las {duplicateAnalysis.totalAccounts} cuentas registradas tienen teléfonos y contraseñas únicas.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="bg-amber-950/40 border border-amber-500/40 rounded-xl p-3 text-xs text-amber-200 mb-3">
+                      Se encontraron{' '}
+                      <strong className="text-white">
+                        {duplicateAnalysis.totalDuplicatesToDelete}{' '}
+                        {duplicateAnalysis.totalDuplicatesToDelete === 1
+                          ? 'cuenta duplicada'
+                          : 'cuentas duplicadas'}
+                      </strong>{' '}
+                      en{' '}
+                      <strong className="text-white">
+                        {duplicateAnalysis.groups.length}{' '}
+                        {duplicateAnalysis.groups.length === 1 ? 'grupo' : 'grupos'}
+                      </strong>
+                      . Se conservará únicamente la primera cuenta creada (o la de mayor saldo en caso de empate) y se eliminarán las demás permanentemente.
+                    </div>
+
+                    <div className="overflow-y-auto space-y-3 pr-1 max-h-[46vh]">
+                      {duplicateAnalysis.groups.map((group) => {
+                        const keptName =
+                          group.kept.displayName || group.kept.profile?.name || group.kept.username;
+                        const keptMinutes = group.kept.profile?.minutesBalance || 0;
+                        const keptDate = group.kept.createdAt
+                          ? new Date(group.kept.createdAt).toLocaleString('es-ES')
+                          : 'Sin fecha';
+
+                        return (
+                          <div
+                            key={group.id}
+                            className="bg-slate-950/80 border border-slate-800 rounded-2xl p-3.5 space-y-2.5 text-xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {group.reasons.includes('phone') && (
+                                  <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 font-bold text-[10px]">
+                                    Mismo teléfono{group.matchedPhones[0] ? `: ${group.matchedPhones[0]}` : ''}
+                                  </span>
+                                )}
+                                {group.reasons.includes('password') && (
+                                  <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 font-bold text-[10px]">
+                                    Misma contraseña
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="bg-emerald-950/30 border border-emerald-500/40 rounded-xl p-2.5 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <span className="text-[10px] font-bold text-emerald-400 uppercase block">
+                                  Se conserva (1.ª cuenta)
+                                </span>
+                                <span className="font-bold text-white truncate block">
+                                  {keptName}{' '}
+                                  <span className="font-mono text-cyan-400">@{group.kept.username}</span>
+                                </span>
+                                <span className="text-[10px] text-slate-400">{keptDate}</span>
+                              </div>
+                              <span className="font-mono font-bold text-emerald-400 shrink-0">
+                                {keptMinutes} min
+                              </span>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              {group.duplicates.map((dup) => {
+                                const dupName = dup.displayName || dup.profile?.name || dup.username;
+                                const dupMinutes = dup.profile?.minutesBalance || 0;
+                                const dupDate = dup.createdAt
+                                  ? new Date(dup.createdAt).toLocaleString('es-ES')
+                                  : 'Sin fecha';
+
+                                return (
+                                  <div
+                                    key={dup.username}
+                                    className="bg-rose-950/30 border border-rose-500/40 rounded-xl p-2.5 flex items-center justify-between gap-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <span className="text-[10px] font-bold text-rose-400 uppercase block">
+                                        Se eliminará (duplicada)
+                                      </span>
+                                      <span className="font-semibold text-rose-100 truncate block">
+                                        {dupName}{' '}
+                                        <span className="font-mono text-rose-300">@{dup.username}</span>
+                                      </span>
+                                      <span className="text-[10px] text-slate-400">{dupDate}</span>
+                                    </div>
+                                    <span className="font-mono text-rose-300 shrink-0">
+                                      {dupMinutes} min
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+
+                {cleanupError && (
+                  <div className="mt-3 flex items-start gap-2 text-xs text-rose-300 bg-rose-950/60 border border-rose-500/50 p-3 rounded-xl">
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <span>{cleanupError}</span>
+                  </div>
+                )}
+
+                <div className="mt-5 flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsCleanupModalOpen(false)}
+                    disabled={isCleaningDuplicates}
+                    className="py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-bold text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {duplicateAnalysis.totalDuplicatesToDelete === 0 ? 'Cerrar' : 'Cancelar'}
+                  </button>
+
+                  {duplicateAnalysis.totalDuplicatesToDelete > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleExecuteDuplicateCleanup}
+                      disabled={isCleaningDuplicates}
+                      className="py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 hover:brightness-110 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-rose-500/20 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>
+                        {isCleaningDuplicates
+                          ? 'ELIMINANDO DUPLICADOS...'
+                          : `CONFIRMAR Y ELIMINAR (${duplicateAnalysis.totalDuplicatesToDelete})`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           )}
         </div>

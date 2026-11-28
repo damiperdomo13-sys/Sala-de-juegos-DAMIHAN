@@ -1,7 +1,7 @@
 import { UserAccount, UserProfile, RewardTask, Transaction, RedeemVoucher } from '../types';
 import { createInitialUserProfile, INITIAL_TASKS, calculateUserLevel } from './storage';
 import { getFirebaseServices, recordGlobalTransaction } from './firebase';
-import { ref, get, set, onValue } from 'firebase/database';
+import { ref, get, set, onValue, remove } from 'firebase/database';
 
 const ACCOUNTS_STORAGE_KEY = 'damihan_registered_accounts_v1';
 const SESSION_STORAGE_KEY = 'damihan_active_session_username_v1';
@@ -40,6 +40,18 @@ export const sanitizeUsername = (username: string): string => {
 };
 
 /**
+ * Normalizes a phone number by stripping spaces, dashes, parentheses, plus signs, and non-digits
+ */
+export const normalizePhone = (phone?: string): string => {
+  if (!phone) return '';
+  const trimmed = phone.trim();
+  if (!trimmed) return '';
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length > 0) return digits;
+  return trimmed.toLowerCase().replace(/[\s\-().+]/g, '');
+};
+
+/**
  * Loads all locally cached accounts
  */
 export const getLocalAccounts = (): Record<string, UserAccount> => {
@@ -64,6 +76,28 @@ export const saveAccountLocally = (account: UserAccount) => {
     localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(accounts));
   } catch (err) {
     console.warn('Error saving local account', err);
+  }
+};
+
+/**
+ * Removes specific accounts from local cache
+ */
+export const removeAccountsLocally = (usernames: string[]) => {
+  if (!usernames.length) return;
+  try {
+    const accounts = getLocalAccounts();
+    let changed = false;
+    usernames.forEach((uname) => {
+      if (accounts[uname]) {
+        delete accounts[uname];
+        changed = true;
+      }
+    });
+    if (changed) {
+      localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(accounts));
+    }
+  } catch (err) {
+    console.warn('Error removing local accounts', err);
   }
 };
 
@@ -288,8 +322,16 @@ export const registerCustomer = async (
     };
   }
 
+  const passwordHash = await hashPassword(passwordRaw);
+  const cleanPhone = phoneRaw ? phoneRaw.trim() : '';
+  const normalizedPhone = normalizePhone(cleanPhone);
+
+  // Fetch all existing accounts from live database before creating account
+  const allAccounts = await fetchAllAccounts();
+  const existingAccountsList = Object.values(allAccounts);
+
   // Check if username already exists
-  const existing = await fetchUserAccount(cleanUsername);
+  const existing = allAccounts[cleanUsername] || (await fetchUserAccount(cleanUsername));
   if (existing) {
     return {
       success: false,
@@ -297,10 +339,47 @@ export const registerCustomer = async (
     };
   }
 
-  const passwordHash = await hashPassword(passwordRaw);
+  // Block duplicate phone number (normalized without spaces/dashes)
+  const duplicatePhoneAccount = normalizedPhone
+    ? existingAccountsList.find(
+        (acc) => acc && normalizePhone(acc.phone) === normalizedPhone
+      )
+    : undefined;
+
+  // Block duplicate password (checked against hash or plaintext)
+  const duplicatePasswordAccount = existingAccountsList.find(
+    (acc) =>
+      acc &&
+      (acc.passwordHash === passwordHash ||
+        (Boolean(acc.password) && acc.password === passwordRaw))
+  );
+
+  if (duplicatePhoneAccount && duplicatePasswordAccount) {
+    return {
+      success: false,
+      message:
+        'Ese número de teléfono y esa contraseña ya se encuentran registrados en otra cuenta. Por favor inicia sesión o utiliza datos diferentes.',
+    };
+  }
+
+  if (duplicatePhoneAccount) {
+    return {
+      success: false,
+      message:
+        'Este número de teléfono ya se encuentra registrado en otra cuenta. Por favor inicia sesión o usa otro número.',
+    };
+  }
+
+  if (duplicatePasswordAccount) {
+    return {
+      success: false,
+      message:
+        'Esta contraseña ya está registrada por otra cuenta. Por favor elige una contraseña diferente.',
+    };
+  }
+
   const now = Date.now();
   const displayName = displayNameRaw?.trim() || usernameRaw.trim();
-  const cleanPhone = phoneRaw ? phoneRaw.trim() : '';
 
   // Fresh user profile strictly initialized with 0 minutes, Level 1, and 0 days streak
   const newProfile = createInitialUserProfile(cleanUsername, displayName);
@@ -501,8 +580,15 @@ export const fetchAllAccounts = async (): Promise<Record<string, UserAccount>> =
     if (snapshot.exists()) {
       const cloudUsers = snapshot.val() as Record<string, UserAccount>;
       if (cloudUsers && typeof cloudUsers === 'object') {
-        return { ...localAccounts, ...cloudUsers };
+        try {
+          localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(cloudUsers));
+        } catch {
+          // Ignore storage sync error
+        }
+        return cloudUsers;
       }
+    } else {
+      return {};
     }
   } catch (err) {
     console.warn('Error fetching all accounts from Firebase:', err);
@@ -531,13 +617,16 @@ export const subscribeToAllAccounts = (
         if (snapshot.exists()) {
           const val = snapshot.val() as Record<string, UserAccount>;
           if (val && typeof val === 'object') {
-            const local = getLocalAccounts();
-            const merged = { ...local, ...val };
-            onUpdate(merged);
+            try {
+              localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(val));
+            } catch {
+              // Ignore storage sync error
+            }
+            onUpdate(val);
             return;
           }
         }
-        onUpdate(getLocalAccounts());
+        onUpdate({});
       },
       (error) => {
         console.warn('All accounts realtime listener error:', error);
@@ -551,5 +640,278 @@ export const subscribeToAllAccounts = (
     onUpdate(getLocalAccounts());
     return () => {};
   }
+};
+
+export interface DuplicateAccountGroup {
+  id: string;
+  kept: UserAccount;
+  duplicates: UserAccount[];
+  reasons: ('phone' | 'password')[];
+  matchedPhones: string[];
+}
+
+export interface DuplicateAnalysisResult {
+  totalAccounts: number;
+  groups: DuplicateAccountGroup[];
+  totalDuplicatesToDelete: number;
+}
+
+export interface DuplicateCleanupDetail {
+  keptUsername: string;
+  keptName: string;
+  deletedUsernames: string[];
+  reasons: ('phone' | 'password')[];
+}
+
+export interface DuplicateCleanupResult {
+  totalScanned: number;
+  groupsCleaned: number;
+  deletedCount: number;
+  keptUsernames: string[];
+  deletedUsernames: string[];
+  details: DuplicateCleanupDetail[];
+  errorCount: number;
+}
+
+/**
+ * Sorts candidate accounts in a duplicate cluster so index 0 is the survivor:
+ * 1. Oldest by creation timestamp (createdAt)
+ * 2. Tie-breaker: highest accumulated minutes (totalEarnedAllTime / minutesBalance)
+ * 3. Deterministic username order
+ */
+const compareSurvivorPriority = (a: UserAccount, b: UserAccount): number => {
+  const aCreated =
+    typeof a.createdAt === 'number' && a.createdAt > 0 ? a.createdAt : Number.MAX_SAFE_INTEGER;
+  const bCreated =
+    typeof b.createdAt === 'number' && b.createdAt > 0 ? b.createdAt : Number.MAX_SAFE_INTEGER;
+
+  if (aCreated !== bCreated) {
+    return aCreated - bCreated;
+  }
+
+  const aMinutes = Math.max(a.profile?.totalEarnedAllTime || 0, a.profile?.minutesBalance || 0);
+  const bMinutes = Math.max(b.profile?.totalEarnedAllTime || 0, b.profile?.minutesBalance || 0);
+  if (aMinutes !== bMinutes) {
+    return bMinutes - aMinutes;
+  }
+
+  const aBalance = a.profile?.minutesBalance || 0;
+  const bBalance = b.profile?.minutesBalance || 0;
+  if (aBalance !== bBalance) {
+    return bBalance - aBalance;
+  }
+
+  return a.username.localeCompare(b.username);
+};
+
+/**
+ * Inspects registered accounts and groups duplicates sharing normalized phone or password
+ */
+export const analyzeDuplicateAccounts = (
+  accountsMap: Record<string, UserAccount>
+): DuplicateAnalysisResult => {
+  const accountsList = Object.values(accountsMap || {}).filter(
+    (acc): acc is UserAccount => Boolean(acc && acc.username)
+  );
+  const n = accountsList.length;
+
+  if (n <= 1) {
+    return {
+      totalAccounts: n,
+      groups: [],
+      totalDuplicatesToDelete: 0,
+    };
+  }
+
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (x: number): number => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]];
+      x = parent[x];
+    }
+    return x;
+  };
+  const union = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  const phoneIndex = new Map<string, number>();
+  const hashIndex = new Map<string, number>();
+  const plainPassIndex = new Map<string, number>();
+
+  for (let i = 0; i < n; i++) {
+    const acc = accountsList[i];
+    const normPhone = normalizePhone(acc.phone);
+    if (normPhone) {
+      const first = phoneIndex.get(normPhone);
+      if (first !== undefined) {
+        union(first, i);
+      } else {
+        phoneIndex.set(normPhone, i);
+      }
+    }
+
+    if (acc.passwordHash) {
+      const first = hashIndex.get(acc.passwordHash);
+      if (first !== undefined) {
+        union(first, i);
+      } else {
+        hashIndex.set(acc.passwordHash, i);
+      }
+    }
+
+    if (acc.password) {
+      const first = plainPassIndex.get(acc.password);
+      if (first !== undefined) {
+        union(first, i);
+      } else {
+        plainPassIndex.set(acc.password, i);
+      }
+    }
+  }
+
+  const clusters = new Map<number, UserAccount[]>();
+  for (let i = 0; i < n; i++) {
+    const root = find(i);
+    const list = clusters.get(root) || [];
+    list.push(accountsList[i]);
+    clusters.set(root, list);
+  }
+
+  const groups: DuplicateAccountGroup[] = [];
+  let totalDuplicatesToDelete = 0;
+
+  clusters.forEach((cluster) => {
+    if (cluster.length <= 1) return;
+
+    const sorted = [...cluster].sort(compareSurvivorPriority);
+    const kept = sorted[0];
+    const duplicates = sorted.slice(1);
+    totalDuplicatesToDelete += duplicates.length;
+
+    const phoneCounts = new Map<string, { count: number; sample: string }>();
+    const hashCounts = new Map<string, number>();
+    const passCounts = new Map<string, number>();
+
+    cluster.forEach((acc) => {
+      const np = normalizePhone(acc.phone);
+      if (np) {
+        const entry = phoneCounts.get(np);
+        phoneCounts.set(np, {
+          count: (entry?.count || 0) + 1,
+          sample: entry?.sample || acc.phone || np,
+        });
+      }
+      if (acc.passwordHash) {
+        hashCounts.set(acc.passwordHash, (hashCounts.get(acc.passwordHash) || 0) + 1);
+      }
+      if (acc.password) {
+        passCounts.set(acc.password, (passCounts.get(acc.password) || 0) + 1);
+      }
+    });
+
+    const reasons: ('phone' | 'password')[] = [];
+    const matchedPhones: string[] = [];
+    phoneCounts.forEach((entry) => {
+      if (entry.count > 1) {
+        if (!reasons.includes('phone')) reasons.push('phone');
+        matchedPhones.push(entry.sample);
+      }
+    });
+
+    const hasDupPassword =
+      Array.from(hashCounts.values()).some((c) => c > 1) ||
+      Array.from(passCounts.values()).some((c) => c > 1);
+    if (hasDupPassword) {
+      reasons.push('password');
+    }
+
+    groups.push({
+      id: kept.username,
+      kept,
+      duplicates,
+      reasons,
+      matchedPhones,
+    });
+  });
+
+  return {
+    totalAccounts: n,
+    groups,
+    totalDuplicatesToDelete,
+  };
+};
+
+/**
+ * Detects and permanently removes duplicate accounts from Firebase & local cache,
+ * preserving only the oldest created account (or highest minutes on tie) in each group.
+ */
+export const cleanupDuplicateAccounts = async (): Promise<DuplicateCleanupResult> => {
+  const latestAccounts = await fetchAllAccounts();
+  const analysis = analyzeDuplicateAccounts(latestAccounts);
+
+  if (analysis.totalDuplicatesToDelete === 0) {
+    return {
+      totalScanned: analysis.totalAccounts,
+      groupsCleaned: 0,
+      deletedCount: 0,
+      keptUsernames: [],
+      deletedUsernames: [],
+      details: [],
+      errorCount: 0,
+    };
+  }
+
+  const { db } = getFirebaseServices();
+  const deletedUsernames: string[] = [];
+  const keptUsernames: string[] = [];
+  const details: DuplicateCleanupDetail[] = [];
+  let errorCount = 0;
+
+  for (const group of analysis.groups) {
+    keptUsernames.push(group.kept.username);
+    const deletedInGroup: string[] = [];
+
+    for (const dup of group.duplicates) {
+      let deletedOk = true;
+      if (db) {
+        try {
+          await remove(ref(db, `sala_damihan/users/${dup.username}`));
+        } catch (err) {
+          console.error(`Error deleting duplicate user @${dup.username}:`, err);
+          deletedOk = false;
+          errorCount++;
+        }
+      }
+
+      if (deletedOk) {
+        deletedUsernames.push(dup.username);
+        deletedInGroup.push(dup.username);
+      }
+    }
+
+    if (deletedInGroup.length > 0) {
+      details.push({
+        keptUsername: group.kept.username,
+        keptName: group.kept.displayName || group.kept.profile?.name || group.kept.username,
+        deletedUsernames: deletedInGroup,
+        reasons: group.reasons,
+      });
+    }
+  }
+
+  removeAccountsLocally(deletedUsernames);
+
+  return {
+    totalScanned: analysis.totalAccounts,
+    groupsCleaned: details.length,
+    deletedCount: deletedUsernames.length,
+    keptUsernames,
+    deletedUsernames,
+    details,
+    errorCount,
+  };
 };
 
