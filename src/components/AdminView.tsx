@@ -53,7 +53,9 @@ import {
   cleanupDuplicateAccounts,
   DuplicateCleanupResult,
   normalizePhone,
+  extractValidVe10Digits,
 } from '../utils/auth';
+import { APP_VERSION } from '../version';
 
 interface AdminViewProps {
   user: UserProfile;
@@ -676,6 +678,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </h3>
               <span className="text-[10px] font-mono font-bold bg-cyan-950/80 text-cyan-300 border border-cyan-800/80 px-2 py-0.5 rounded-full">
                 ADMINISTRADOR
+              </span>
+              <span className="text-[10px] font-mono font-semibold text-slate-400 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded-full">
+                {APP_VERSION}
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -1440,7 +1445,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 const currentMinutes = acc.profile?.minutesBalance || 0;
                 const totalHistorical = acc.profile?.totalEarnedAllTime || 0;
                 const phoneRaw = acc.phone?.trim() || '';
-                const waPhoneDigits = normalizePhone(phoneRaw);
+                const validVe10 = extractValidVe10Digits(phoneRaw);
+                const waPhoneDigits = validVe10 ? `58${validVe10}` : normalizePhone(phoneRaw);
+                const displayPhone = validVe10 ? `+58 ${validVe10}` : phoneRaw;
                 const isPasswordHidden = !!hiddenPasswords[acc.username];
                 const hasPlainPassword = !!acc.password;
                 const isCopied = copiedAccountKey === acc.username;
@@ -1544,7 +1551,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <span className="text-slate-400 shrink-0">Teléfono:</span>
                           {phoneRaw ? (
                             <span className="font-mono font-semibold text-slate-200 truncate select-all">
-                              {phoneRaw}
+                              {displayPhone}
                             </span>
                           ) : (
                             <span className="text-slate-500 italic">Sin teléfono</span>

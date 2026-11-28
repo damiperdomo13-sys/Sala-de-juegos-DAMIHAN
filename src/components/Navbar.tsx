@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { soundEffects } from '../utils/audio';
 import { PWAInstallButton } from './PWAInstallButton';
+import { APP_VERSION } from '../version';
 
 interface NavbarProps {
   currentView: 'client' | 'admin';
@@ -49,6 +50,9 @@ export const Navbar: React.FC<NavbarProps> = ({
             <div className="flex items-center gap-2">
               <span className="font-extrabold text-sm md:text-lg tracking-wider text-white">
                 SALA DE JUEGOS <span className="text-emerald-400">DAMIHAN</span>
+              </span>
+              <span className="text-[10px] font-mono font-semibold text-slate-400 bg-slate-900 border border-slate-800 px-1.5 py-0.5 rounded-md hidden sm:inline-block">
+                {APP_VERSION}
               </span>
               {currentView === 'admin' && (
                 <span className="text-[10px] font-mono font-bold bg-cyan-950/80 text-cyan-300 border border-cyan-800/80 px-2 py-0.5 rounded-full">

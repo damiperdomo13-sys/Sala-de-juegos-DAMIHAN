@@ -1,5 +1,8 @@
 import { UserProfile, RewardTask, RedeemVoucher, Transaction, RouletteSector, LevelTierInfo } from '../types';
 
+import { APP_VERSION } from '../version';
+
+export { APP_VERSION };
 export const STORE_NAME = 'Sala de Juegos Damihan';
 
 /**

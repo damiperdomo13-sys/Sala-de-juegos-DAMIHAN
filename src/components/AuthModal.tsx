@@ -65,6 +65,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     try {
       if (tab === 'register') {
+        if (phone.startsWith('0')) {
+          setError('No coloques el 0 inicial. Escribe solo los 10 dígitos después del +58 (ej. 4241234567).');
+          soundEffects.playError();
+          setLoading(false);
+          return;
+        }
+
+        if (phone.length !== 10) {
+          setError('Ingresa los 10 dígitos de tu número sin el 0 inicial (ej. 4241234567).');
+          soundEffects.playError();
+          setLoading(false);
+          return;
+        }
+
         if (password !== confirmPassword) {
           setError('Las contraseñas no coinciden. Por favor verifícalas.');
           soundEffects.playError();
@@ -215,18 +229,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <div>
                 <label className="text-xs font-semibold text-slate-300 block mb-1">
-                  Teléfono / WhatsApp <span className="text-slate-500 font-normal">(opcional)</span>
+                  Número de Teléfono / WhatsApp
                 </label>
-                <div className="relative">
+                <div className="flex items-stretch bg-slate-950 border border-slate-800 rounded-xl overflow-hidden focus-within:border-emerald-400 transition-colors">
+                  <span className="px-3 py-2.5 bg-slate-900 border-r border-slate-800 text-xs font-mono font-black text-emerald-400 flex items-center select-none shrink-0">
+                    +58
+                  </span>
                   <input
                     type="tel"
-                    placeholder="Ej: 04241234567 o +58 424 1234567"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    maxLength={10}
+                    required
+                    placeholder="4241234567"
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400 font-mono transition-colors pr-9"
+                    onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                    className="w-full bg-transparent px-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none font-mono tracking-wider"
                   />
-                  <Phone className="w-3.5 h-3.5 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2" />
+                  <div className="pr-3 flex items-center gap-1.5 shrink-0">
+                    <span className="text-[10px] font-mono text-slate-500">
+                      {phone.length}/10
+                    </span>
+                    <Phone className="w-3.5 h-3.5 text-slate-500" />
+                  </div>
                 </div>
+                <p className="text-[11px] text-slate-400 mt-1 leading-snug">
+                  Escribe solo los 10 dígitos de tu número sin colocar el 0 inicial (ej. <span className="font-mono text-emerald-400">4241234567</span>)
+                </p>
               </div>
             </>
           )}

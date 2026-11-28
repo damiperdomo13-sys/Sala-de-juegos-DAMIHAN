@@ -56,13 +56,16 @@ import {
   getLocalAccounts,
   fetchAllAccounts,
   resolveVoucherOwnerFresh,
+  extractValidVe10Digits,
 } from './utils/auth';
 import { Navbar } from './components/Navbar';
 import { ClientView } from './components/ClientView';
 import { AdminView } from './components/AdminView';
 import { AuthModal } from './components/AuthModal';
 import { AdminPinModal } from './components/AdminPinModal';
+import { PhoneUpdateModal } from './components/PhoneUpdateModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { APP_VERSION } from './version';
 import { Zap, X, ShieldAlert } from 'lucide-react';
 
 export default function App() {
@@ -73,6 +76,7 @@ export default function App() {
   // Authentication State
   const [currentUserAccount, setCurrentUserAccount] = useState<UserAccount | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+  const [needsPhoneUpdate, setNeedsPhoneUpdate] = useState<boolean>(false);
 
   // Application User Data (Starts with clean defaults or loaded user)
   const [user, setUser] = useState<UserProfile>(loadStoredUser);
@@ -253,27 +257,44 @@ export default function App() {
 
   // Helper to apply user account data to local state
   const applyUserAccount = (account: UserAccount, persistSession = true) => {
-    setCurrentUserAccount(account);
+    const validVe10 = extractValidVe10Digits(account.phone);
+    let finalAccount = account;
 
-    const checkinTs = account.lastCheckinTimestamp || 0;
-    const evaluatedUser = evaluateUserStreak(account.profile, checkinTs);
+    if (validVe10) {
+      const canonicalPhone = `58${validVe10}`;
+      if (account.phone !== canonicalPhone) {
+        finalAccount = { ...account, phone: canonicalPhone };
+        // Silently normalize legacy valid 10-digit phone (with 0 or 58 prefix) in DB without blocking user
+        saveAccountToCloud(finalAccount).catch((err) => {
+          console.warn('Silent phone normalization warning:', err);
+        });
+      }
+      setNeedsPhoneUpdate(false);
+    } else {
+      setNeedsPhoneUpdate(true);
+    }
 
-    const cleanedTasks = (account.tasks || INITIAL_TASKS).filter(
+    setCurrentUserAccount(finalAccount);
+
+    const checkinTs = finalAccount.lastCheckinTimestamp || 0;
+    const evaluatedUser = evaluateUserStreak(finalAccount.profile, checkinTs);
+
+    const cleanedTasks = (finalAccount.tasks || INITIAL_TASKS).filter(
       (t) => !['task-1', 'task-2', 'task-3', 'task-5'].includes(t.id)
     );
     setUser(evaluatedUser);
     setTasks(cleanedTasks);
-    setTransactions(account.transactions || []);
-    setLastSpinTimestamp(account.lastSpinTimestamp || 0);
-    setLastSpinDate(account.lastSpinDate || '');
+    setTransactions(finalAccount.transactions || []);
+    setLastSpinTimestamp(finalAccount.lastSpinTimestamp || 0);
+    setLastSpinDate(finalAccount.lastSpinDate || '');
     setLastCheckinTimestamp(checkinTs);
 
     saveStoredUser(evaluatedUser);
     saveStoredTasks(cleanedTasks);
-    if (account.transactions) saveStoredTransactions(account.transactions);
-    if (account.lastSpinTimestamp !== undefined) saveLastSpinTimestamp(account.lastSpinTimestamp);
-    if (account.lastSpinDate !== undefined) saveLastSpinDate(account.lastSpinDate);
-    if (account.lastCheckinTimestamp !== undefined) saveLastCheckinTimestamp(account.lastCheckinTimestamp);
+    if (finalAccount.transactions) saveStoredTransactions(finalAccount.transactions);
+    if (finalAccount.lastSpinTimestamp !== undefined) saveLastSpinTimestamp(finalAccount.lastSpinTimestamp);
+    if (finalAccount.lastSpinDate !== undefined) saveLastSpinDate(finalAccount.lastSpinDate);
+    if (finalAccount.lastCheckinTimestamp !== undefined) saveLastCheckinTimestamp(finalAccount.lastCheckinTimestamp);
 
     if (persistSession) {
       setIsAuthModalOpen(false);
@@ -440,6 +461,7 @@ export default function App() {
   const handleCustomerLogout = () => {
     logoutCustomer();
     setCurrentUserAccount(null);
+    setNeedsPhoneUpdate(false);
     setUser(DEFAULT_USER);
     setTasks(INITIAL_TASKS);
     setTransactions([]);
@@ -976,12 +998,33 @@ export default function App() {
         )}
       </main>
 
+      {/* Discreet Version Footer */}
+      <footer className="border-t border-slate-900/80 py-3 px-4 text-center print:hidden">
+        <p className="text-[11px] font-mono text-slate-500">
+          {STORE_NAME} · <span className="text-slate-400 font-semibold">{APP_VERSION}</span>
+        </p>
+      </footer>
+
       {/* Client Registration & Login Modal */}
       <AuthModal
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
         canDismiss={!!currentUserAccount}
         onAuthSuccess={(account) => applyUserAccount(account)}
+      />
+
+      {/* Blocking Phone Update Modal for existing accounts with missing/invalid phone */}
+      <PhoneUpdateModal
+        isOpen={!!currentUserAccount && needsPhoneUpdate && currentView === 'client' && !isAuthModalOpen}
+        account={currentUserAccount}
+        onPhoneUpdated={(updatedAccount) => {
+          applyUserAccount(updatedAccount, true);
+          setCloudToast({
+            message: '¡Número de teléfono actualizado correctamente!',
+            type: 'success',
+          });
+        }}
+        onLogout={handleCustomerLogout}
       />
 
       {/* Cashier / Admin Protected PIN Access Modal */}

@@ -40,21 +40,40 @@ export const sanitizeUsername = (username: string): string => {
 };
 
 /**
- * Normalizes a phone number by keeping digits only.
- * Venezuelan rule: 11 digits starting with 0 (e.g. 04241234567) -> 58 + 10 digits (584241234567).
- * 12 digits starting with 58 -> kept as 58...
+ * Extracts exactly 10 useful Venezuelan phone digits (without leading 0 or 58).
+ * Accepts legacy formats like 04241234567, +584241234567, 584241234567, or 4241234567
+ * as long as the useful core is strictly 10 digits not starting with 0.
+ * Returns null if missing, malformed, or wrong digit count.
+ */
+export const extractValidVe10Digits = (phone?: string): string | null => {
+  if (!phone) return null;
+  const digits = phone.replace(/\D/g, '');
+  if (!digits) return null;
+  if (digits.length === 10 && !digits.startsWith('0')) {
+    return digits;
+  }
+  if (digits.length === 11 && digits.startsWith('0') && !digits.slice(1).startsWith('0')) {
+    return digits.slice(1);
+  }
+  if (digits.length === 12 && digits.startsWith('58') && !digits.slice(2).startsWith('0')) {
+    return digits.slice(2);
+  }
+  if (digits.length === 13 && digits.startsWith('580') && !digits.slice(3).startsWith('0')) {
+    return digits.slice(3);
+  }
+  return null;
+};
+
+/**
+ * Normalizes a phone number to consistent digits (58 + 10 digits when valid Venezuelan number).
  */
 export const normalizePhone = (phone?: string): string => {
   if (!phone) return '';
-  const digits = phone.replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.length === 11 && digits.startsWith('0')) {
-    return `58${digits.slice(1)}`;
+  const valid10 = extractValidVe10Digits(phone);
+  if (valid10) {
+    return `58${valid10}`;
   }
-  if (digits.length === 12 && digits.startsWith('58')) {
-    return digits;
-  }
-  return digits;
+  return phone.replace(/\D/g, '');
 };
 
 /**
@@ -329,21 +348,34 @@ export const registerCustomer = async (
     };
   }
 
-  // Validate phone digit length if provided (10 to 15 digits, no external WhatsApp check)
+  // Strict 10-digit Venezuelan phone validation (without leading 0, stored as 58 + 10 digits)
   const trimmedPhoneInput = phoneRaw ? phoneRaw.trim() : '';
-  if (trimmedPhoneInput.length > 0) {
-    const rawDigits = trimmedPhoneInput.replace(/\D/g, '');
-    if (rawDigits.length < 10 || rawDigits.length > 15) {
-      return {
-        success: false,
-        message:
-          'El número de teléfono debe tener entre 10 y 15 dígitos válidos (ej. 04241234567 o +584241234567).',
-      };
-    }
+  const rawDigits = trimmedPhoneInput.replace(/\D/g, '');
+  if (!rawDigits) {
+    return {
+      success: false,
+      message:
+        'Por favor ingresa los 10 dígitos de tu número de teléfono sin el 0 inicial (ej. 4241234567).',
+    };
+  }
+  if (rawDigits.length === 10 && rawDigits.startsWith('0')) {
+    return {
+      success: false,
+      message:
+        'No coloques el 0 inicial. Escribe solo los 10 dígitos después del +58 (ej. 4241234567).',
+    };
+  }
+  const validVe10 = extractValidVe10Digits(trimmedPhoneInput);
+  if (!validVe10) {
+    return {
+      success: false,
+      message:
+        'El número de teléfono debe tener exactamente 10 dígitos sin el 0 inicial (ej. 4241234567).',
+    };
   }
 
   const passwordHash = await hashPassword(passwordRaw);
-  const normalizedPhone = normalizePhone(trimmedPhoneInput);
+  const normalizedPhone = `58${validVe10}`;
 
   // Fetch all existing accounts from live database before creating account
   const allAccounts = await fetchAllAccounts();
@@ -450,6 +482,73 @@ export const registerCustomer = async (
     success: true,
     message: '¡Registro exitoso! Bienvenido a Sala de Juegos Damihan.',
     account: newAccount,
+  };
+};
+
+/**
+ * Updates an existing user's phone number after validating +58 10-digit format and uniqueness
+ */
+export const updateCustomerPhone = async (
+  usernameRaw: string,
+  phoneDigitsRaw: string
+): Promise<{ success: boolean; message: string; account?: UserAccount }> => {
+  const cleanUsername = sanitizeUsername(usernameRaw);
+  const digits = phoneDigitsRaw.replace(/\D/g, '');
+
+  if (digits.startsWith('0')) {
+    return {
+      success: false,
+      message:
+        'No coloques el 0 inicial. Escribe los 10 dígitos después del +58 (ej. 4241234567).',
+    };
+  }
+
+  if (digits.length !== 10 || !/^[1-9]\d{9}$/.test(digits)) {
+    return {
+      success: false,
+      message:
+        'Ingresa exactamente 10 dígitos válidos sin el 0 inicial (ej. 4241234567).',
+    };
+  }
+
+  const normalizedPhone = `58${digits}`;
+  const allAccounts = await fetchAllAccounts();
+
+  const conflict = Object.values(allAccounts).find(
+    (acc) =>
+      acc &&
+      acc.username !== cleanUsername &&
+      normalizePhone(acc.phone) === normalizedPhone
+  );
+
+  if (conflict) {
+    return {
+      success: false,
+      message:
+        'Este número de teléfono ya se encuentra registrado en otra cuenta. Por favor ingresa un número diferente.',
+    };
+  }
+
+  const currentAccount =
+    (await fetchUserAccount(cleanUsername)) || allAccounts[cleanUsername];
+  if (!currentAccount) {
+    return {
+      success: false,
+      message: 'No se encontró tu cuenta en la base de datos. Intenta iniciar sesión nuevamente.',
+    };
+  }
+
+  const updatedAccount: UserAccount = {
+    ...currentAccount,
+    phone: normalizedPhone,
+  };
+
+  await saveAccountToCloud(updatedAccount);
+
+  return {
+    success: true,
+    message: '¡Número de teléfono actualizado correctamente!',
+    account: updatedAccount,
   };
 };
 
