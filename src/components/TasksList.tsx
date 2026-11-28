@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import jsQR from 'jsqr';
 import {
   CheckCircle2,
-  UserCheck,
   Share2,
   MapPin,
   Clock,
@@ -32,8 +31,7 @@ interface TasksListProps {
   onClaimTask: (
     taskId: string,
     minutes: number,
-    taskTitle: string,
-    metadata?: { phone?: string; birthDate?: string }
+    taskTitle: string
   ) => void;
   onResetCheckinCalendar?: () => void;
   onSimulateMissedDay?: () => void;
@@ -50,8 +48,8 @@ export const TasksList: React.FC<TasksListProps> = ({
   // Check-in calendar state: true if checked in today in local timezone
   const isCheckedInToday = isSameCalendarDay(lastCheckinTimestamp, Date.now());
 
-  // Filter tasks to ensure removed tasks (Instagram, Google Maps, Video) are completely excluded
-  const activeTasks = tasks.filter((t) => !['task-1', 'task-3', 'task-5'].includes(t.id));
+  // Filter tasks to ensure removed tasks (Instagram, Profile/Birthday, Google Maps, Video) are completely excluded
+  const activeTasks = tasks.filter((t) => !['task-1', 'task-2', 'task-3', 'task-5'].includes(t.id));
 
   // Modal states for simulated task actions
   const [checkinModalOpen, setCheckinModalOpen] = useState(false);
@@ -70,10 +68,6 @@ export const TasksList: React.FC<TasksListProps> = ({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const scanLoopRef = useRef<number | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const [profilePhone, setProfilePhone] = useState('');
-  const [profileBirth, setProfileBirth] = useState('1998-05-14');
 
   const [referralModalOpen, setReferralModalOpen] = useState(false);
 
@@ -370,11 +364,6 @@ export const TasksList: React.FC<TasksListProps> = ({
 
     if (task.completed) return;
 
-    if (task.id === 'task-2') {
-      setProfileModalOpen(true);
-      return;
-    }
-
     // Default direct claim
     soundEffects.playWin();
     onClaimTask(task.id, task.minutes, task.title);
@@ -384,8 +373,6 @@ export const TasksList: React.FC<TasksListProps> = ({
     switch (type) {
       case 'checkin':
         return <MapPin className="w-5 h-5 text-emerald-400" />;
-      case 'profile':
-        return <UserCheck className="w-5 h-5 text-cyan-400" />;
       case 'referral':
         return <Share2 className="w-5 h-5 text-amber-400" />;
       default:
@@ -707,72 +694,6 @@ export const TasksList: React.FC<TasksListProps> = ({
                 </button>
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* Profile Modal */}
-      {profileModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
-          <div className="bg-[#0f172a] border border-slate-700 rounded-2xl p-6 max-w-sm w-full shadow-2xl relative">
-            <button
-              onClick={() => setProfileModalOpen(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-white p-1"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <div className="w-12 h-12 rounded-xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center mx-auto mb-3 text-cyan-400">
-              <UserCheck className="w-6 h-6" />
-            </div>
-
-            <h4 className="text-base font-bold text-white text-center">
-              Perfil de Jugador en {STORE_NAME}
-            </h4>
-            <p className="text-xs text-slate-400 mt-1 text-center">
-              Verifica tus datos para recibir minutos de regalo en tu cumpleaños (+5 min).
-            </p>
-
-            <div className="space-y-3 my-4">
-              <div>
-                <label className="text-xs font-medium text-slate-300 block mb-1">
-                  Teléfono Móvil
-                </label>
-                <input
-                  type="tel"
-                  placeholder="Ej: +54 9 11 1234 5678"
-                  value={profilePhone}
-                  onChange={(e) => setProfilePhone(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-medium text-slate-300 block mb-1">
-                  Fecha de Nacimiento
-                </label>
-                <input
-                  type="date"
-                  value={profileBirth}
-                  onChange={(e) => setProfileBirth(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
-                />
-              </div>
-            </div>
-
-            <button
-              onClick={() => {
-                soundEffects.playWin();
-                setProfileModalOpen(false);
-                onClaimTask('task-2', 5, 'Completar perfil de jugador', {
-                  phone: profilePhone.trim() || undefined,
-                  birthDate: profileBirth,
-                });
-              }}
-              className="w-full py-2.5 rounded-xl font-bold text-xs bg-gradient-to-r from-emerald-500 to-cyan-400 text-slate-950 shadow-lg cursor-pointer hover:brightness-110 active:scale-[0.98]"
-            >
-              Guardar y Reclamar +5 Minutos
-            </button>
           </div>
         </div>
       )}

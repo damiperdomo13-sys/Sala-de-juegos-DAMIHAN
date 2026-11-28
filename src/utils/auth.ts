@@ -40,15 +40,21 @@ export const sanitizeUsername = (username: string): string => {
 };
 
 /**
- * Normalizes a phone number by stripping spaces, dashes, parentheses, plus signs, and non-digits
+ * Normalizes a phone number by keeping digits only.
+ * Venezuelan rule: 11 digits starting with 0 (e.g. 04241234567) -> 58 + 10 digits (584241234567).
+ * 12 digits starting with 58 -> kept as 58...
  */
 export const normalizePhone = (phone?: string): string => {
   if (!phone) return '';
-  const trimmed = phone.trim();
-  if (!trimmed) return '';
-  const digits = trimmed.replace(/\D/g, '');
-  if (digits.length > 0) return digits;
-  return trimmed.toLowerCase().replace(/[\s\-().+]/g, '');
+  const digits = phone.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return `58${digits.slice(1)}`;
+  }
+  if (digits.length === 12 && digits.startsWith('58')) {
+    return digits;
+  }
+  return digits;
 };
 
 /**
@@ -276,9 +282,9 @@ export const creditReferralBonus = async (
     userName: referrerAccount.displayName || cleanReferrer,
   };
 
-  const updatedTasks = (referrerAccount.tasks || INITIAL_TASKS).map((t) =>
-    t.id === 'task-4' ? { ...t, minutes: 20, completed: false, claimable: true } : t
-  );
+  const updatedTasks = (referrerAccount.tasks || INITIAL_TASKS)
+    .filter((t) => !['task-1', 'task-2', 'task-3', 'task-5'].includes(t.id))
+    .map((t) => (t.id === 'task-4' ? { ...t, minutes: 20, completed: false, claimable: true } : t));
 
   const updatedTxs = [referralTx, ...(referrerAccount.transactions || [])];
 
@@ -306,6 +312,7 @@ export const registerCustomer = async (
   referredByRaw?: string,
   phoneRaw?: string
 ): Promise<{ success: boolean; message: string; account?: UserAccount }> => {
+  const rawTrimmedUsername = usernameRaw.trim().toLowerCase().replace(/^@/, '').replace(/\s+/g, ' ');
   const cleanUsername = sanitizeUsername(usernameRaw);
 
   if (cleanUsername.length < 3) {
@@ -322,31 +329,44 @@ export const registerCustomer = async (
     };
   }
 
+  // Validate phone digit length if provided (10 to 15 digits, no external WhatsApp check)
+  const trimmedPhoneInput = phoneRaw ? phoneRaw.trim() : '';
+  if (trimmedPhoneInput.length > 0) {
+    const rawDigits = trimmedPhoneInput.replace(/\D/g, '');
+    if (rawDigits.length < 10 || rawDigits.length > 15) {
+      return {
+        success: false,
+        message:
+          'El número de teléfono debe tener entre 10 y 15 dígitos válidos (ej. 04241234567 o +584241234567).',
+      };
+    }
+  }
+
   const passwordHash = await hashPassword(passwordRaw);
-  const cleanPhone = phoneRaw ? phoneRaw.trim() : '';
-  const normalizedPhone = normalizePhone(cleanPhone);
+  const normalizedPhone = normalizePhone(trimmedPhoneInput);
 
   // Fetch all existing accounts from live database before creating account
   const allAccounts = await fetchAllAccounts();
   const existingAccountsList = Object.values(allAccounts);
 
-  // Check if username already exists
-  const existing = allAccounts[cleanUsername] || (await fetchUserAccount(cleanUsername));
-  if (existing) {
-    return {
-      success: false,
-      message: `El nombre de usuario "${cleanUsername}" ya está registrado. Por favor inicia sesión o elige otro nombre.`,
-    };
-  }
+  // Check uniqueness: username (lowercase trimmed), normalized phone, and password
+  // Note: displayName (full name) is intentionally allowed to repeat across accounts
+  const existingByKey = allAccounts[cleanUsername] || (await fetchUserAccount(cleanUsername));
+  const duplicateUsernameAccount =
+    existingByKey ||
+    existingAccountsList.find((acc) => {
+      if (!acc || !acc.username) return false;
+      const existingClean = sanitizeUsername(acc.username);
+      const existingLower = acc.username.trim().toLowerCase().replace(/^@/, '');
+      return existingClean === cleanUsername || existingLower === rawTrimmedUsername;
+    });
 
-  // Block duplicate phone number (normalized without spaces/dashes)
   const duplicatePhoneAccount = normalizedPhone
     ? existingAccountsList.find(
         (acc) => acc && normalizePhone(acc.phone) === normalizedPhone
       )
     : undefined;
 
-  // Block duplicate password (checked against hash or plaintext)
   const duplicatePasswordAccount = existingAccountsList.find(
     (acc) =>
       acc &&
@@ -354,27 +374,36 @@ export const registerCustomer = async (
         (Boolean(acc.password) && acc.password === passwordRaw))
   );
 
-  if (duplicatePhoneAccount && duplicatePasswordAccount) {
-    return {
-      success: false,
-      message:
-        'Ese número de teléfono y esa contraseña ya se encuentran registrados en otra cuenta. Por favor inicia sesión o utiliza datos diferentes.',
-    };
-  }
+  const conflicts: string[] = [];
+  if (duplicateUsernameAccount) conflicts.push(`Nombre de usuario ("${cleanUsername}")`);
+  if (duplicatePhoneAccount) conflicts.push('Número de teléfono');
+  if (duplicatePasswordAccount) conflicts.push('Contraseña');
 
-  if (duplicatePhoneAccount) {
-    return {
-      success: false,
-      message:
-        'Este número de teléfono ya se encuentra registrado en otra cuenta. Por favor inicia sesión o usa otro número.',
-    };
-  }
+  if (conflicts.length > 0) {
+    if (conflicts.length === 1) {
+      if (duplicateUsernameAccount) {
+        return {
+          success: false,
+          message: `El nombre de usuario "${cleanUsername}" ya está registrado. Por favor elige otro nombre de usuario o inicia sesión.`,
+        };
+      }
+      if (duplicatePhoneAccount) {
+        return {
+          success: false,
+          message:
+            'Este número de teléfono ya se encuentra registrado en otra cuenta. Por favor usa otro número o inicia sesión.',
+        };
+      }
+      return {
+        success: false,
+        message:
+          'Esta contraseña ya está registrada en otra cuenta. Por favor elige una contraseña diferente.',
+      };
+    }
 
-  if (duplicatePasswordAccount) {
     return {
       success: false,
-      message:
-        'Esta contraseña ya está registrada por otra cuenta. Por favor elige una contraseña diferente.',
+      message: `Los siguientes datos ya están registrados en otra cuenta: ${conflicts.join(', ')}. Por favor cámbialos o inicia sesión.`,
     };
   }
 
@@ -402,7 +431,7 @@ export const registerCustomer = async (
     displayName: displayName,
     passwordHash: passwordHash,
     password: passwordRaw,
-    ...(cleanPhone ? { phone: cleanPhone } : {}),
+    ...(normalizedPhone ? { phone: normalizedPhone } : {}),
     createdAt: now,
     profile: newProfile,
     tasks: INITIAL_TASKS,

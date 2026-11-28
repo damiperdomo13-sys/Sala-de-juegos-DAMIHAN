@@ -33,8 +33,7 @@ interface ClientViewProps {
   onClaimTask: (
     taskId: string,
     minutes: number,
-    taskTitle: string,
-    metadata?: { phone?: string; birthDate?: string }
+    taskTitle: string
   ) => void;
   onCreateVoucher: (
     voucher: RedeemVoucher

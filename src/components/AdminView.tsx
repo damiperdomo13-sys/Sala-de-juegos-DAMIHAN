@@ -52,6 +52,7 @@ import {
   analyzeDuplicateAccounts,
   cleanupDuplicateAccounts,
   DuplicateCleanupResult,
+  normalizePhone,
 } from '../utils/auth';
 
 interface AdminViewProps {
@@ -587,17 +588,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
   );
   const searchNorm = accountSearch.trim().toLowerCase();
   const searchDigits = accountSearch.replace(/\D/g, '');
+  const searchNormalizedPhone = normalizePhone(accountSearch);
   const filteredAccountsList = sortedAccountsList.filter((acc) => {
     if (!searchNorm) return true;
     const fullName = (acc.displayName || acc.profile?.name || '').toLowerCase();
     const uname = (acc.username || '').toLowerCase();
     const phoneStr = (acc.phone || '').toLowerCase();
     const phoneDigits = (acc.phone || '').replace(/\D/g, '');
+    const phoneNormalized = normalizePhone(acc.phone);
     return (
       fullName.includes(searchNorm) ||
       uname.includes(searchNorm) ||
       phoneStr.includes(searchNorm) ||
-      (searchDigits.length > 0 && phoneDigits.includes(searchDigits))
+      (searchDigits.length > 0 && phoneDigits.includes(searchDigits)) ||
+      (searchNormalizedPhone.length > 0 && phoneNormalized.includes(searchNormalizedPhone))
     );
   });
 
@@ -1436,7 +1440,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 const currentMinutes = acc.profile?.minutesBalance || 0;
                 const totalHistorical = acc.profile?.totalEarnedAllTime || 0;
                 const phoneRaw = acc.phone?.trim() || '';
-                const phoneDigits = phoneRaw.replace(/\D/g, '');
+                const waPhoneDigits = normalizePhone(phoneRaw);
                 const isPasswordHidden = !!hiddenPasswords[acc.username];
                 const hasPlainPassword = !!acc.password;
                 const isCopied = copiedAccountKey === acc.username;
@@ -1547,13 +1551,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           )}
                         </div>
 
-                        {phoneDigits.length >= 6 && (
+                        {waPhoneDigits.length >= 10 && (
                           <a
-                            href={`https://wa.me/${phoneDigits}`}
+                            href={`https://wa.me/${waPhoneDigits}`}
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={() => soundEffects.playTick(1.1)}
-                            title="Abrir chat directo en WhatsApp"
+                            title={`Abrir chat directo en WhatsApp (+${waPhoneDigits})`}
                             className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px] transition-colors shadow-sm"
                           >
                             <MessageCircle className="w-3 h-3" />

@@ -258,15 +258,18 @@ export default function App() {
     const checkinTs = account.lastCheckinTimestamp || 0;
     const evaluatedUser = evaluateUserStreak(account.profile, checkinTs);
 
+    const cleanedTasks = (account.tasks || INITIAL_TASKS).filter(
+      (t) => !['task-1', 'task-2', 'task-3', 'task-5'].includes(t.id)
+    );
     setUser(evaluatedUser);
-    setTasks(account.tasks || INITIAL_TASKS);
+    setTasks(cleanedTasks);
     setTransactions(account.transactions || []);
     setLastSpinTimestamp(account.lastSpinTimestamp || 0);
     setLastSpinDate(account.lastSpinDate || '');
     setLastCheckinTimestamp(checkinTs);
 
     saveStoredUser(evaluatedUser);
-    if (account.tasks) saveStoredTasks(account.tasks);
+    saveStoredTasks(cleanedTasks);
     if (account.transactions) saveStoredTransactions(account.transactions);
     if (account.lastSpinTimestamp !== undefined) saveLastSpinTimestamp(account.lastSpinTimestamp);
     if (account.lastSpinDate !== undefined) saveLastSpinDate(account.lastSpinDate);
@@ -537,9 +540,9 @@ export default function App() {
   const handleClaimTask = (
     taskId: string,
     minutes: number,
-    taskTitle: string,
-    metadata?: { phone?: string; birthDate?: string }
+    taskTitle: string
   ) => {
+    if (taskId === 'task-2') return;
     const now = Date.now();
     let updatedUser = stateRef.current.user;
     let updatedTasks = stateRef.current.tasks;
@@ -711,7 +714,6 @@ export default function App() {
       ...(taskId === 'task-checkin' && stateRef.current.currentUserAccount?.referredBy
         ? { referralBonusAwarded: true }
         : {}),
-      ...(metadata?.phone ? { phone: metadata.phone } : {}),
     });
   };
 

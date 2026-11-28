@@ -229,7 +229,7 @@ export const ROULETTE_SECTORS: RouletteSector[] = [
   { id: 'sec-8', minutes: 100, label: '+100 Minutos', color: '#f59e0b', textColor: '#0f172a', weight: 1 },
 ];
 
-// Cleaned tasks: Only valid tasks (Visita Diaria con Código del Cartel, Perfil, Amigos)
+// Cleaned tasks: Only valid tasks (Visita Diaria con Código del Cartel, Amigos)
 export const INITIAL_TASKS: RewardTask[] = [
   {
     id: 'task-checkin',
@@ -240,16 +240,6 @@ export const INITIAL_TASKS: RewardTask[] = [
     completed: false,
     claimable: true,
     category: 'Presencial',
-  },
-  {
-    id: 'task-2',
-    title: 'Completar perfil de jugador',
-    description: 'Añade tu teléfono de contacto y fecha de cumpleaños para regalos en sala.',
-    minutes: 5,
-    iconType: 'profile',
-    completed: false,
-    claimable: true,
-    category: 'Fidelización',
   },
   {
     id: 'task-4',
@@ -318,7 +308,7 @@ export const loadStoredTasks = (): RewardTask[] => {
     if (raw) {
       const parsed: RewardTask[] = JSON.parse(raw);
       const valid = parsed
-        .filter((t) => !['task-1', 'task-3', 'task-5'].includes(t.id))
+        .filter((t) => !['task-1', 'task-2', 'task-3', 'task-5'].includes(t.id))
         .map((t) => (t.id === 'task-4' ? { ...t, minutes: 20, completed: false, claimable: true } : t));
       if (valid.length > 0) return valid;
     }

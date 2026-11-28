@@ -220,7 +220,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <div className="relative">
                   <input
                     type="tel"
-                    placeholder="Ej: +54 9 11 1234 5678"
+                    placeholder="Ej: 04241234567 o +58 424 1234567"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400 font-mono transition-colors pr-9"
