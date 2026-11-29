@@ -20,13 +20,16 @@ import {
   ShieldAlert,
   Sparkles,
   Clock,
+  Trash2,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { UserAccount, Transaction } from '../types';
 import {
   extractValidVe10Digits,
   normalizePhone,
+  normalizeEditedUsername,
   adminUpdateCustomerDetails,
+  adminDeleteCustomerAccount,
   adminManualDeductMinutes,
 } from '../utils/auth';
 import { soundEffects } from '../utils/audio';
@@ -34,7 +37,12 @@ import { soundEffects } from '../utils/audio';
 interface AdminAccountDetailProps {
   account: UserAccount;
   onBack: () => void;
-  onAccountUpdated?: (updatedAccount: UserAccount, newTx?: Transaction) => void;
+  onAccountUpdated?: (
+    updatedAccount: UserAccount,
+    newTx?: Transaction,
+    previousUsername?: string
+  ) => void;
+  onAccountDeleted?: (deletedUsername: string, deletedName: string) => void;
   onRefreshAccounts?: () => Promise<void> | void;
 }
 
@@ -42,6 +50,7 @@ export const AdminAccountDetail: React.FC<AdminAccountDetailProps> = ({
   account,
   onBack,
   onAccountUpdated,
+  onAccountDeleted,
   onRefreshAccounts,
 }) => {
   const fullName = account.displayName || account.profile?.name || account.username;
@@ -57,6 +66,7 @@ export const AdminAccountDetail: React.FC<AdminAccountDetailProps> = ({
 
   // Quick edit / reset password state
   const [isEditing, setIsEditing] = useState(false);
+  const [editUsername, setEditUsername] = useState(account.username);
   const [editName, setEditName] = useState(fullName);
   const [editPhoneDigits, setEditPhoneDigits] = useState(validVe10 || '');
   const [editNewPassword, setEditNewPassword] = useState('');
@@ -72,8 +82,14 @@ export const AdminAccountDetail: React.FC<AdminAccountDetailProps> = ({
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
   const [isProcessingDeduct, setIsProcessingDeduct] = useState(false);
 
+  // Account deletion state
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
   // Sync edit fields when switching selected account or receiving fresh data
   useEffect(() => {
+    setEditUsername(account.username);
     setEditName(account.displayName || account.profile?.name || account.username);
     setEditPhoneDigits(extractValidVe10Digits(account.phone) || '');
     setEditNewPassword('');
@@ -96,6 +112,15 @@ export const AdminAccountDetail: React.FC<AdminAccountDetailProps> = ({
     setEditError(null);
     setEditSuccess(null);
 
+    const normalizedUsername = normalizeEditedUsername(editUsername);
+    if (normalizedUsername.length < 3) {
+      soundEffects.playError();
+      setEditError(
+        'El nombre de usuario debe tener al menos 3 caracteres válidos (letras, números, _ o -).'
+      );
+      return;
+    }
+
     if (editPhoneDigits.length > 0 && editPhoneDigits.startsWith('0')) {
       soundEffects.playError();
       setEditError(
@@ -115,6 +140,7 @@ export const AdminAccountDetail: React.FC<AdminAccountDetailProps> = ({
     setIsSavingEdit(true);
     try {
       const res = await adminUpdateCustomerDetails(account.username, {
+        newUsername: normalizedUsername,
         displayName: editName,
         phoneDigits: editPhoneDigits,
         newPassword: editNewPassword.trim() || undefined,
@@ -123,9 +149,10 @@ export const AdminAccountDetail: React.FC<AdminAccountDetailProps> = ({
       if (res.success && res.account) {
         soundEffects.playWin();
         setEditSuccess(res.message);
+        setEditUsername(res.account.username);
         setEditNewPassword('');
         setIsEditing(false);
-        onAccountUpdated?.(res.account);
+        onAccountUpdated?.(res.account, undefined, res.previousUsername);
         await onRefreshAccounts?.();
       } else {
         soundEffects.playError();
@@ -137,6 +164,30 @@ export const AdminAccountDetail: React.FC<AdminAccountDetailProps> = ({
       setEditError('Error al guardar los cambios en Firebase. Intenta de nuevo.');
     } finally {
       setIsSavingEdit(false);
+    }
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (isDeletingAccount) return;
+    setIsDeletingAccount(true);
+    setDeleteError(null);
+    try {
+      const res = await adminDeleteCustomerAccount(account.username);
+      if (res.success) {
+        soundEffects.playTick(0.9);
+        setIsDeleteModalOpen(false);
+        onAccountDeleted?.(res.deletedUsername, fullName);
+        await onRefreshAccounts?.();
+      } else {
+        soundEffects.playError();
+        setDeleteError(res.message);
+      }
+    } catch (err) {
+      console.error('Error deleting customer account:', err);
+      soundEffects.playError();
+      setDeleteError('Ocurrió un error al eliminar la cuenta de la base de datos.');
+    } finally {
+      setIsDeletingAccount(false);
     }
   };
 
@@ -454,6 +505,29 @@ export const AdminAccountDetail: React.FC<AdminAccountDetailProps> = ({
 
               <div>
                 <label className="text-xs font-semibold text-slate-300 block mb-1">
+                  Nombre de Usuario (@usuario)
+                </label>
+                <div className="flex items-stretch bg-slate-950 border border-slate-800 rounded-xl overflow-hidden focus-within:border-cyan-400">
+                  <span className="px-3 py-2.5 bg-slate-900 border-r border-slate-800 text-xs font-mono font-black text-cyan-400 flex items-center select-none shrink-0">
+                    @
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    autoCapitalize="none"
+                    placeholder="usuario_jugador"
+                    value={editUsername}
+                    onChange={(e) => setEditUsername(normalizeEditedUsername(e.target.value))}
+                    className="w-full bg-transparent px-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none font-mono"
+                  />
+                </div>
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Solo minúsculas, números, guiones o guion bajo (sin espacios). Debe ser único.
+                </p>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-300 block mb-1">
                   Teléfono / WhatsApp (+58 fijo, 10 dígitos)
                 </label>
                 <div className="flex items-stretch bg-slate-950 border border-slate-800 rounded-xl overflow-hidden focus-within:border-cyan-400">
@@ -646,6 +720,32 @@ export const AdminAccountDetail: React.FC<AdminAccountDetailProps> = ({
         </form>
       </div>
 
+      {/* Danger Zone: Delete Account Manually */}
+      <div className="bg-rose-950/20 rounded-2xl p-5 sm:p-6 border border-rose-500/35 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h4 className="font-extrabold text-rose-300 text-sm sm:text-base flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-rose-400" />
+            <span>Zona de Acciones Delicadas</span>
+          </h4>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Elimina permanentemente esta cuenta de cliente y sus datos de la base de datos. Esta acción no se puede deshacer.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            soundEffects.playTick(0.95);
+            setDeleteError(null);
+            setIsDeleteModalOpen(true);
+          }}
+          className="py-2.5 px-4 rounded-xl bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/60 font-black text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shrink-0 shadow-sm"
+        >
+          <Trash2 className="w-4 h-4" />
+          <span>Eliminar cuenta</span>
+        </button>
+      </div>
+
       {/* Confirmation Modal for Manual Time Deduction */}
       {isConfirmModalOpen && isDeductAmountValid && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
@@ -716,6 +816,75 @@ export const AdminAccountDetail: React.FC<AdminAccountDetailProps> = ({
               >
                 <Sparkles className="w-4 h-4" />
                 <span>{isProcessingDeduct ? 'APLICANDO...' : 'CONFIRMAR DESCUENTO'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Modal for Permanent Account Deletion */}
+      {isDeleteModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
+          <div className="bg-[#0b101b] border border-rose-500/50 rounded-3xl p-5 sm:p-6 max-w-md w-full shadow-2xl relative">
+            <button
+              type="button"
+              onClick={() => !isDeletingAccount && setIsDeleteModalOpen(false)}
+              disabled={isDeletingAccount}
+              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white cursor-pointer disabled:opacity-50"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/40 flex items-center justify-center mx-auto mb-3 text-rose-400">
+              <Trash2 className="w-6 h-6" />
+            </div>
+
+            <h4 className="text-base sm:text-lg font-black text-white text-center">
+              ¿Eliminar Cuenta Permanentemente?
+            </h4>
+            <p className="text-xs text-rose-200/90 text-center mt-1.5 leading-relaxed">
+              Esta es una <strong>acción permanente e irreversible</strong>. Se borrará por completo el registro del cliente en la base de datos.
+            </p>
+
+            <div className="my-4 bg-slate-950 border border-rose-900/50 rounded-2xl p-3.5 space-y-2 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Nombre completo:</span>
+                <span className="font-bold text-white text-right">{fullName}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Nombre de usuario:</span>
+                <span className="font-mono font-bold text-rose-300">@{account.username}</span>
+              </div>
+              <div className="flex justify-between gap-2 pt-2 border-t border-slate-800">
+                <span className="text-slate-400">Saldo actual que se perderá:</span>
+                <span className="font-mono font-bold text-amber-300">{currentMinutes} min</span>
+              </div>
+            </div>
+
+            {deleteError && (
+              <div className="mb-3 flex items-start gap-2 p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/50 text-rose-300 text-xs">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
+                <span>{deleteError}</span>
+              </div>
+            )}
+
+            <div className="flex flex-col-reverse sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={() => setIsDeleteModalOpen(false)}
+                disabled={isDeletingAccount}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-bold text-xs cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteAccount}
+                disabled={isDeletingAccount}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-600 to-red-500 hover:brightness-110 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-rose-500/25 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>{isDeletingAccount ? 'ELIMINANDO...' : 'SÍ, ELIMINAR CUENTA'}</span>
               </button>
             </div>
           </div>

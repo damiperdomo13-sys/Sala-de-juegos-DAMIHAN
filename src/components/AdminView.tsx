@@ -72,7 +72,12 @@ interface AdminViewProps {
   initialSelectedVoucher?: RedeemVoucher | null;
   onSwitchToClientView?: () => void;
   onRefreshAccounts?: () => Promise<void> | void;
-  onAdminAccountUpdated?: (updatedAccount: UserAccount, newTx?: Transaction) => void;
+  onAdminAccountUpdated?: (
+    updatedAccount: UserAccount,
+    newTx?: Transaction,
+    previousUsername?: string
+  ) => void;
+  onAdminAccountDeleted?: (deletedUsername: string) => void;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -86,9 +91,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onSwitchToClientView,
   onRefreshAccounts,
   onAdminAccountUpdated,
+  onAdminAccountDeleted,
 }) => {
   const [adminTab, setAdminTab] = useState<'scanner' | 'poster' | 'accounts'>('scanner');
   const [selectedAccountUsername, setSelectedAccountUsername] = useState<string | null>(null);
+  const [deletedAccountNotice, setDeletedAccountNotice] = useState<{
+    username: string;
+    name: string;
+  } | null>(null);
   const [accountSearch, setAccountSearch] = useState<string>('');
   const [hiddenPasswords, setHiddenPasswords] = useState<Record<string, boolean>>({});
   const [copiedAccountKey, setCopiedAccountKey] = useState<string | null>(null);
@@ -1274,7 +1284,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <AdminAccountDetail
               account={selectedAccount}
               onBack={() => setSelectedAccountUsername(null)}
-              onAccountUpdated={onAdminAccountUpdated}
+              onAccountUpdated={(updatedAcc, newTx, previousUsername) => {
+                if (previousUsername && previousUsername !== updatedAcc.username) {
+                  setSelectedAccountUsername(updatedAcc.username);
+                }
+                onAdminAccountUpdated?.(updatedAcc, newTx, previousUsername);
+              }}
+              onAccountDeleted={(deletedUsername, deletedName) => {
+                setSelectedAccountUsername(null);
+                setDeletedAccountNotice({
+                  username: deletedUsername,
+                  name: deletedName,
+                });
+                onAdminAccountDeleted?.(deletedUsername);
+              }}
               onRefreshAccounts={onRefreshAccounts}
             />
           );
@@ -1365,6 +1388,38 @@ export const AdminView: React.FC<AdminViewProps> = ({
               )}
             </div>
           </div>
+
+          {/* Account Deleted Confirmation Banner */}
+          {deletedAccountNotice && (
+            <div className="rounded-2xl p-4 border border-emerald-500/50 bg-emerald-950/40 shadow-lg animate-in fade-in duration-200">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border bg-emerald-500/20 border-emerald-500/40 text-emerald-400">
+                    <CheckCircle2 className="w-5 h-5" />
+                  </div>
+                  <div className="text-xs space-y-0.5">
+                    <h4 className="font-extrabold text-white text-sm">
+                      Cuenta eliminada permanentemente
+                    </h4>
+                    <p className="text-slate-300">
+                      Se borró el registro de{' '}
+                      <strong className="text-white">{deletedAccountNotice.name}</strong> (
+                      <span className="font-mono text-rose-300">@{deletedAccountNotice.username}</span>)
+                      de la base de datos.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDeletedAccountNotice(null)}
+                  title="Cerrar aviso"
+                  className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Cleanup Summary Banner */}
           {cleanupSummary && (
@@ -1479,6 +1534,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     key={acc.username}
                     onClick={() => {
                       soundEffects.playTick(1.05);
+                      setDeletedAccountNotice(null);
                       setSelectedAccountUsername(acc.username);
                     }}
                     className="bg-[#0b101b] rounded-2xl p-4 sm:p-5 border border-slate-800 hover:border-emerald-500/60 hover:bg-[#0e1525] transition-all shadow-md flex flex-col justify-between gap-4 cursor-pointer group"

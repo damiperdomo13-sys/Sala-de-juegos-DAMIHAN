@@ -553,18 +553,48 @@ export const updateCustomerPhone = async (
 };
 
 /**
- * Allows Admin to edit a customer's full name, +58 10-digit phone, and/or reset password
+ * Normalizes an edited username cleanly (lowercase, no @, no spaces or special symbols)
+ */
+export const normalizeEditedUsername = (raw: string): string => {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^@/, '')
+    .replace(/\s+/g, '')
+    .replace(/[^a-z0-9_-]/g, '');
+};
+
+/**
+ * Allows Admin to edit a customer's username, full name, +58 10-digit phone, and/or reset password
  */
 export const adminUpdateCustomerDetails = async (
   targetUsername: string,
   updates: {
+    newUsername?: string;
     displayName: string;
     phoneDigits: string;
     newPassword?: string;
   }
-): Promise<{ success: boolean; message: string; account?: UserAccount }> => {
-  const cleanUsername = sanitizeUsername(targetUsername);
+): Promise<{
+  success: boolean;
+  message: string;
+  account?: UserAccount;
+  previousUsername?: string;
+}> => {
+  const oldCleanUsername = sanitizeUsername(targetUsername);
+  const newCleanUsername =
+    updates.newUsername !== undefined
+      ? normalizeEditedUsername(updates.newUsername)
+      : oldCleanUsername;
   const trimmedName = updates.displayName.trim();
+
+  if (newCleanUsername.length < 3) {
+    return {
+      success: false,
+      message:
+        'El nombre de usuario debe tener al menos 3 caracteres válidos (letras, números, _ o -).',
+    };
+  }
 
   if (trimmedName.length < 2) {
     return {
@@ -603,7 +633,7 @@ export const adminUpdateCustomerDetails = async (
 
   const allAccounts = await fetchAllAccounts();
   const currentAccount =
-    (await fetchUserAccount(cleanUsername)) || allAccounts[cleanUsername];
+    (await fetchUserAccount(oldCleanUsername)) || allAccounts[oldCleanUsername];
   if (!currentAccount) {
     return {
       success: false,
@@ -611,11 +641,31 @@ export const adminUpdateCustomerDetails = async (
     };
   }
 
+  const isRenaming = newCleanUsername !== oldCleanUsername;
+  if (isRenaming) {
+    const existingTarget =
+      allAccounts[newCleanUsername] ||
+      (await fetchUserAccount(newCleanUsername)) ||
+      Object.values(allAccounts).find(
+        (acc) =>
+          acc &&
+          acc.username !== oldCleanUsername &&
+          (sanitizeUsername(acc.username) === newCleanUsername ||
+            normalizeEditedUsername(acc.username) === newCleanUsername)
+      );
+    if (existingTarget) {
+      return {
+        success: false,
+        message: `El nombre de usuario "@${newCleanUsername}" ya está registrado en otra cuenta. Elige otro nombre de usuario.`,
+      };
+    }
+  }
+
   if (normalizedPhone) {
     const phoneConflict = Object.values(allAccounts).find(
       (acc) =>
         acc &&
-        acc.username !== cleanUsername &&
+        acc.username !== oldCleanUsername &&
         normalizePhone(acc.phone) === normalizedPhone
     );
     if (phoneConflict) {
@@ -632,7 +682,7 @@ export const adminUpdateCustomerDetails = async (
     const passConflict = Object.values(allAccounts).find(
       (acc) =>
         acc &&
-        acc.username !== cleanUsername &&
+        acc.username !== oldCleanUsername &&
         (acc.passwordHash === newPasswordHash ||
           (Boolean(acc.password) && acc.password === newPass))
     );
@@ -647,6 +697,7 @@ export const adminUpdateCustomerDetails = async (
 
   const updatedAccount: UserAccount = {
     ...currentAccount,
+    username: newCleanUsername,
     displayName: trimmedName,
     profile: {
       ...currentAccount.profile,
@@ -660,10 +711,63 @@ export const adminUpdateCustomerDetails = async (
 
   await saveAccountToCloud(updatedAccount);
 
+  if (isRenaming) {
+    const { db } = getFirebaseServices();
+    if (db) {
+      try {
+        await remove(ref(db, `sala_damihan/users/${oldCleanUsername}`));
+      } catch (err) {
+        console.warn(`Error removing old username key @${oldCleanUsername}:`, err);
+      }
+    }
+    removeAccountsLocally([oldCleanUsername]);
+    if (getActiveSessionUsername() === oldCleanUsername) {
+      setActiveSessionUsername(newCleanUsername);
+    }
+  }
+
   return {
     success: true,
-    message: 'Datos de la cuenta actualizados correctamente en la base de datos.',
+    message: isRenaming
+      ? `Cuenta actualizada y renombrada a @${newCleanUsername} correctamente.`
+      : 'Datos de la cuenta actualizados correctamente en la base de datos.',
     account: updatedAccount,
+    previousUsername: oldCleanUsername,
+  };
+};
+
+/**
+ * Permanently deletes a single customer account from Firebase and local cache
+ */
+export const adminDeleteCustomerAccount = async (
+  targetUsername: string
+): Promise<{ success: boolean; message: string; deletedUsername: string }> => {
+  const cleanUsername = sanitizeUsername(targetUsername);
+  const { db } = getFirebaseServices();
+
+  if (db) {
+    try {
+      await remove(ref(db, `sala_damihan/users/${cleanUsername}`));
+    } catch (err) {
+      console.error(`Error deleting customer @${cleanUsername}:`, err);
+      return {
+        success: false,
+        deletedUsername: cleanUsername,
+        message:
+          'No se pudo eliminar la cuenta de Firebase en este momento. Verifica tu conexión e intenta nuevamente.',
+      };
+    }
+  }
+
+  removeAccountsLocally([cleanUsername]);
+  if (getActiveSessionUsername() === cleanUsername) {
+    setActiveSessionUsername(null);
+  }
+
+  return {
+    success: true,
+    deletedUsername: cleanUsername,
+    message: `La cuenta @${cleanUsername} fue eliminada permanentemente de la base de datos.`,
   };
 };
 

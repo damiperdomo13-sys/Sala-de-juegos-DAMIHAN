@@ -994,19 +994,37 @@ export default function App() {
               const latest = await fetchAllAccounts();
               setAllAccounts(latest);
             }}
-            onAdminAccountUpdated={(updatedAccount, newTx) => {
-              setAllAccounts((prev) => ({
-                ...prev,
-                [updatedAccount.username]: updatedAccount,
-              }));
+            onAdminAccountUpdated={(updatedAccount, newTx, previousUsername) => {
+              setAllAccounts((prev) => {
+                const next = { ...prev };
+                if (previousUsername && previousUsername !== updatedAccount.username) {
+                  delete next[previousUsername];
+                }
+                next[updatedAccount.username] = updatedAccount;
+                return next;
+              });
               if (newTx) {
                 setGlobalTransactions((prev) => [
                   newTx,
                   ...prev.filter((t) => t.id !== newTx.id),
                 ]);
               }
-              if (stateRef.current.currentUserAccount?.username === updatedAccount.username) {
+              const activeUsername = stateRef.current.currentUserAccount?.username;
+              if (
+                activeUsername &&
+                (activeUsername === updatedAccount.username || activeUsername === previousUsername)
+              ) {
                 applyUserAccount(updatedAccount, false);
+              }
+            }}
+            onAdminAccountDeleted={(deletedUsername) => {
+              setAllAccounts((prev) => {
+                const next = { ...prev };
+                delete next[deletedUsername];
+                return next;
+              });
+              if (stateRef.current.currentUserAccount?.username === deletedUsername) {
+                handleCustomerLogout();
               }
             }}
           />
