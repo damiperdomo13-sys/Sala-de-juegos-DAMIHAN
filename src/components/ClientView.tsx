@@ -10,7 +10,6 @@ import {
   Award,
   ChevronRight,
   Gamepad2,
-  Lock,
   CheckCircle2,
 } from 'lucide-react';
 import { UserProfile, RewardTask, RedeemVoucher } from '../types';
@@ -385,20 +384,6 @@ export const ClientView: React.FC<ClientViewProps> = ({
             isSyncingBalance={isSyncingBalance}
             onCreateVoucher={onCreateVoucher}
           />
-        </div>
-      )}
-
-      {/* Discreet Admin / Cashier Access Footer */}
-      {onOpenAdminAccess && (
-        <div className="pt-8 pb-4 text-center">
-          <button
-            onClick={onOpenAdminAccess}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] text-slate-500 hover:text-slate-300 hover:bg-slate-900 border border-transparent hover:border-slate-800 transition-all cursor-pointer font-mono"
-            title="Acceso restringido para personal de caja"
-          >
-            <Lock className="w-3 h-3 text-slate-600" />
-            <span>Acceso Personal / Caja (Protegido por PIN)</span>
-          </button>
         </div>
       )}
     </div>

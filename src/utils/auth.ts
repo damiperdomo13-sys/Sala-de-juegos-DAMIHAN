@@ -553,6 +553,206 @@ export const updateCustomerPhone = async (
 };
 
 /**
+ * Allows Admin to edit a customer's full name, +58 10-digit phone, and/or reset password
+ */
+export const adminUpdateCustomerDetails = async (
+  targetUsername: string,
+  updates: {
+    displayName: string;
+    phoneDigits: string;
+    newPassword?: string;
+  }
+): Promise<{ success: boolean; message: string; account?: UserAccount }> => {
+  const cleanUsername = sanitizeUsername(targetUsername);
+  const trimmedName = updates.displayName.trim();
+
+  if (trimmedName.length < 2) {
+    return {
+      success: false,
+      message: 'El nombre completo debe tener al menos 2 caracteres.',
+    };
+  }
+
+  const digits = updates.phoneDigits.replace(/\D/g, '');
+  let normalizedPhone: string | undefined = undefined;
+  if (digits.length > 0) {
+    if (digits.startsWith('0')) {
+      return {
+        success: false,
+        message:
+          'No coloques el 0 inicial en el teléfono. Escribe solo los 10 dígitos después del +58 (ej. 4241234567).',
+      };
+    }
+    if (digits.length !== 10 || !/^[1-9]\d{9}$/.test(digits)) {
+      return {
+        success: false,
+        message:
+          'El número de teléfono debe tener exactamente 10 dígitos sin el 0 inicial (ej. 4241234567).',
+      };
+    }
+    normalizedPhone = `58${digits}`;
+  }
+
+  const newPass = updates.newPassword ?? '';
+  if (newPass.length > 0 && newPass.length < 4) {
+    return {
+      success: false,
+      message: 'La nueva contraseña debe tener al menos 4 caracteres.',
+    };
+  }
+
+  const allAccounts = await fetchAllAccounts();
+  const currentAccount =
+    (await fetchUserAccount(cleanUsername)) || allAccounts[cleanUsername];
+  if (!currentAccount) {
+    return {
+      success: false,
+      message: 'No se encontró la cuenta en la base de datos.',
+    };
+  }
+
+  if (normalizedPhone) {
+    const phoneConflict = Object.values(allAccounts).find(
+      (acc) =>
+        acc &&
+        acc.username !== cleanUsername &&
+        normalizePhone(acc.phone) === normalizedPhone
+    );
+    if (phoneConflict) {
+      return {
+        success: false,
+        message: `El número +${normalizedPhone} ya está registrado en la cuenta @${phoneConflict.username}.`,
+      };
+    }
+  }
+
+  let newPasswordHash = currentAccount.passwordHash;
+  if (newPass.length > 0) {
+    newPasswordHash = await hashPassword(newPass);
+    const passConflict = Object.values(allAccounts).find(
+      (acc) =>
+        acc &&
+        acc.username !== cleanUsername &&
+        (acc.passwordHash === newPasswordHash ||
+          (Boolean(acc.password) && acc.password === newPass))
+    );
+    if (passConflict) {
+      return {
+        success: false,
+        message:
+          'Esa contraseña ya está siendo usada por otra cuenta. Elige una contraseña distinta.',
+      };
+    }
+  }
+
+  const updatedAccount: UserAccount = {
+    ...currentAccount,
+    displayName: trimmedName,
+    profile: {
+      ...currentAccount.profile,
+      name: trimmedName,
+    },
+    ...(normalizedPhone ? { phone: normalizedPhone } : {}),
+    ...(newPass.length > 0
+      ? { passwordHash: newPasswordHash, password: newPass }
+      : {}),
+  };
+
+  await saveAccountToCloud(updatedAccount);
+
+  return {
+    success: true,
+    message: 'Datos de la cuenta actualizados correctamente en la base de datos.',
+    account: updatedAccount,
+  };
+};
+
+/**
+ * Allows Admin/Cashier to manually deduct minutes from a customer's live Firebase balance
+ * without scanning a QR code, recording the movement in Global Transaction History.
+ */
+export const adminManualDeductMinutes = async (
+  targetUsername: string,
+  minutesToDeduct: number,
+  note?: string
+): Promise<{
+  success: boolean;
+  message: string;
+  availableBalance?: number;
+  account?: UserAccount;
+  transaction?: Transaction;
+}> => {
+  const cleanUsername = sanitizeUsername(targetUsername);
+  if (
+    !Number.isFinite(minutesToDeduct) ||
+    !Number.isInteger(minutesToDeduct) ||
+    minutesToDeduct <= 0
+  ) {
+    return {
+      success: false,
+      message: 'Ingresa una cantidad entera positiva de minutos para descontar.',
+    };
+  }
+
+  // Always read the live account balance directly from Firebase before deducting
+  const freshAccount = await fetchUserAccount(cleanUsername);
+  if (!freshAccount || !freshAccount.profile) {
+    return {
+      success: false,
+      message: 'No se pudo consultar la cuenta en la base de datos.',
+    };
+  }
+
+  const availableBalance = freshAccount.profile.minutesBalance ?? 0;
+  if (minutesToDeduct > availableBalance) {
+    return {
+      success: false,
+      availableBalance,
+      message: `Saldo insuficiente: intentaste descontar ${minutesToDeduct} min, pero @${freshAccount.username} solo tiene ${availableBalance} minutos disponibles.`,
+    };
+  }
+
+  const now = Date.now();
+  const newBalance = Math.max(0, availableBalance - minutesToDeduct);
+  const clientName = freshAccount.displayName || freshAccount.profile.name || freshAccount.username;
+  const cleanNote = note?.trim();
+
+  const manualTx: Transaction = {
+    id: `tx_${now}_manual_${freshAccount.username}`,
+    type: 'redeem',
+    title: 'Descuento Manual · Caja/Admin',
+    subtitle: cleanNote
+      ? `Descuento manual desde Caja/Admin · ${cleanNote}`
+      : `Descuento manual desde Caja/Admin sin QR (${clientName})`,
+    minutes: -minutesToDeduct,
+    timestamp: now,
+    status: 'completed',
+    username: freshAccount.username,
+    userName: clientName,
+  };
+
+  const updatedAccount: UserAccount = {
+    ...freshAccount,
+    profile: {
+      ...freshAccount.profile,
+      minutesBalance: newBalance,
+    },
+    transactions: [manualTx, ...(freshAccount.transactions || [])],
+  };
+
+  await saveAccountToCloud(updatedAccount);
+  await recordGlobalTransaction(manualTx);
+
+  return {
+    success: true,
+    availableBalance: newBalance,
+    message: `Se descontaron -${minutesToDeduct} minutos a @${freshAccount.username}. Saldo restante: ${newBalance} min.`,
+    account: updatedAccount,
+    transaction: manualTx,
+  };
+};
+
+/**
  * Authenticates an existing customer
  */
 export const loginCustomer = async (

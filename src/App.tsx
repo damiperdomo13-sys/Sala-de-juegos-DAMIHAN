@@ -994,6 +994,21 @@ export default function App() {
               const latest = await fetchAllAccounts();
               setAllAccounts(latest);
             }}
+            onAdminAccountUpdated={(updatedAccount, newTx) => {
+              setAllAccounts((prev) => ({
+                ...prev,
+                [updatedAccount.username]: updatedAccount,
+              }));
+              if (newTx) {
+                setGlobalTransactions((prev) => [
+                  newTx,
+                  ...prev.filter((t) => t.id !== newTx.id),
+                ]);
+              }
+              if (stateRef.current.currentUserAccount?.username === updatedAccount.username) {
+                applyUserAccount(updatedAccount, false);
+              }
+            }}
           />
         )}
       </main>

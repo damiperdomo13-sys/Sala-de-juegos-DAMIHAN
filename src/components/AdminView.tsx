@@ -31,10 +31,12 @@ import {
   ArrowLeft,
   Trophy,
   Trash2,
+  ChevronRight,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { UserProfile, RedeemVoucher, Transaction, UserAccount } from '../types';
 import { TransactionHistory } from './TransactionHistory';
+import { AdminAccountDetail } from './AdminAccountDetail';
 import { soundEffects } from '../utils/audio';
 import {
   STORE_NAME,
@@ -70,6 +72,7 @@ interface AdminViewProps {
   initialSelectedVoucher?: RedeemVoucher | null;
   onSwitchToClientView?: () => void;
   onRefreshAccounts?: () => Promise<void> | void;
+  onAdminAccountUpdated?: (updatedAccount: UserAccount, newTx?: Transaction) => void;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -82,8 +85,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
   initialSelectedVoucher,
   onSwitchToClientView,
   onRefreshAccounts,
+  onAdminAccountUpdated,
 }) => {
   const [adminTab, setAdminTab] = useState<'scanner' | 'poster' | 'accounts'>('scanner');
+  const [selectedAccountUsername, setSelectedAccountUsername] = useState<string | null>(null);
   const [accountSearch, setAccountSearch] = useState<string>('');
   const [hiddenPasswords, setHiddenPasswords] = useState<Record<string, boolean>>({});
   const [copiedAccountKey, setCopiedAccountKey] = useState<string | null>(null);
@@ -725,6 +730,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             onClick={() => {
               soundEffects.playTick(1.0);
               setAdminTab('accounts');
+              setSelectedAccountUsername(null);
               onRefreshAccounts?.();
             }}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
@@ -1258,7 +1264,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
-      {adminTab === 'accounts' && (
+      {adminTab === 'accounts' && (() => {
+        const selectedAccount = selectedAccountUsername
+          ? sortedAccountsList.find((a) => a.username === selectedAccountUsername) || null
+          : null;
+
+        if (selectedAccount) {
+          return (
+            <AdminAccountDetail
+              account={selectedAccount}
+              onBack={() => setSelectedAccountUsername(null)}
+              onAccountUpdated={onAdminAccountUpdated}
+              onRefreshAccounts={onRefreshAccounts}
+            />
+          );
+        }
+
+        return (
         /* Tab 3: Cuentas y Clientes (Dedicated View) */
         <div className="space-y-5 animate-in fade-in duration-200">
           {/* Header & Search Bar */}
@@ -1455,7 +1477,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 return (
                   <div
                     key={acc.username}
-                    className="bg-[#0b101b] rounded-2xl p-4 sm:p-5 border border-slate-800 hover:border-emerald-500/40 transition-all shadow-md flex flex-col justify-between gap-4"
+                    onClick={() => {
+                      soundEffects.playTick(1.05);
+                      setSelectedAccountUsername(acc.username);
+                    }}
+                    className="bg-[#0b101b] rounded-2xl p-4 sm:p-5 border border-slate-800 hover:border-emerald-500/60 hover:bg-[#0e1525] transition-all shadow-md flex flex-col justify-between gap-4 cursor-pointer group"
                   >
                     {/* Card Header: Name, Username & Unredeemed Minutes */}
                     <div className="flex items-start justify-between gap-3">
@@ -1464,7 +1490,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <User className="w-5 h-5" />
                         </div>
                         <div className="min-w-0">
-                          <h4 className="font-extrabold text-white text-sm sm:text-base truncate">
+                          <h4 className="font-extrabold text-white text-sm sm:text-base truncate group-hover:text-emerald-300 transition-colors">
                             {fullName}
                           </h4>
                           <span className="text-xs font-mono text-cyan-400 block truncate">
@@ -1506,12 +1532,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 setHiddenPasswords((prev) => ({
                                   ...prev,
                                   [acc.username]: !prev[acc.username],
-                                }))
-                              }
+                                }));
+                              }}
                               title={isPasswordHidden ? 'Mostrar contraseña' : 'Ocultar contraseña'}
                               className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition-colors cursor-pointer"
                             >
@@ -1524,7 +1551,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 if (!acc.password) return;
                                 navigator.clipboard?.writeText(acc.password);
                                 soundEffects.playTick(1.1);
@@ -1563,7 +1591,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             href={`https://wa.me/${waPhoneDigits}`}
                             target="_blank"
                             rel="noopener noreferrer"
-                            onClick={() => soundEffects.playTick(1.1)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              soundEffects.playTick(1.1);
+                            }}
                             title={`Abrir chat directo en WhatsApp (+${waPhoneDigits})`}
                             className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px] transition-colors shadow-sm"
                           >
@@ -1577,14 +1608,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/70 text-[11px]">
                         <div className="flex items-center gap-1.5 text-slate-400">
                           <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                          <span>Total histórico acumulado:</span>
+                          <span>Total histórico:</span>
                           <strong className="font-mono text-white">{totalHistorical} min</strong>
                         </div>
-                        {acc.createdAt && (
-                          <span className="text-slate-500 font-mono text-[10px]">
-                            {new Date(acc.createdAt).toLocaleDateString('es-ES')}
+                        <div className="flex items-center gap-2">
+                          {acc.createdAt && (
+                            <span className="text-slate-500 font-mono text-[10px]">
+                              {new Date(acc.createdAt).toLocaleDateString('es-ES')}
+                            </span>
+                          )}
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-cyan-400 group-hover:text-emerald-300 transition-colors">
+                            <span>Gestionar</span>
+                            <ChevronRight className="w-3 h-3" />
                           </span>
-                        )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1767,7 +1804,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

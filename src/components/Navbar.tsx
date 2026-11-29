@@ -4,7 +4,6 @@ import {
   VolumeX,
   User,
   ShieldCheck,
-  Zap,
   Lock,
   LogOut,
   LogIn,
@@ -43,9 +42,11 @@ export const Navbar: React.FC<NavbarProps> = ({
       <div className="max-w-6xl mx-auto flex items-center justify-between gap-2 md:gap-4">
         {/* Brand Zone */}
         <div className="flex items-center gap-2.5 md:gap-3">
-          <div className="w-8 h-8 md:w-9 md:h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-cyan-500 flex items-center justify-center text-slate-950 font-black shadow-lg shadow-emerald-500/20 shrink-0">
-            <Zap className="w-4 h-4 md:w-5 md:h-5 fill-slate-950 text-slate-950" />
-          </div>
+          <img
+            src="/icon.svg"
+            alt="Sala de Juegos Damihan"
+            className="w-8 h-8 md:w-9 md:h-9 rounded-xl shadow-lg shadow-emerald-500/20 shrink-0 object-cover border border-emerald-500/30"
+          />
           <div>
             <div className="flex items-center gap-2">
               <span className="font-extrabold text-sm md:text-lg tracking-wider text-white">

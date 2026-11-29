@@ -3,4 +3,4 @@
  * Edita esta constante antes de cada despliegue para confirmar en pantalla
  * que la nueva versión ya se encuentra activa.
  */
-export const APP_VERSION = 'v1.4.0';
+export const APP_VERSION = 'v1.5.0';
