@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Gamepad2,
   CheckCircle2,
+  HelpCircle,
 } from 'lucide-react';
 import { UserProfile, RewardTask, RedeemVoucher } from '../types';
 import { calculateUserLevel, isSameCalendarDay } from '../utils/storage';
@@ -39,6 +40,7 @@ interface ClientViewProps {
   ) => Promise<{ ok: boolean; availableBalance?: number; message?: string } | void> | void;
   isSyncingBalance?: boolean;
   onOpenAdminAccess?: () => void;
+  onOpenRules?: () => void;
 }
 
 export const ClientView: React.FC<ClientViewProps> = ({
@@ -55,6 +57,7 @@ export const ClientView: React.FC<ClientViewProps> = ({
   onCreateVoucher,
   isSyncingBalance = false,
   onOpenAdminAccess,
+  onOpenRules,
 }) => {
   const [activeTab, setActiveTab] = useState<'all' | 'roulette' | 'tasks' | 'redeem'>('all');
 
@@ -186,6 +189,21 @@ export const ClientView: React.FC<ClientViewProps> = ({
               <Trophy className="w-3.5 h-3.5 text-amber-400" />
               <span>Girar Ruleta Diaria</span>
             </button>
+
+            {onOpenRules && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEffects.playTick(1.0);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  onOpenRules();
+                }}
+                className="self-center md:self-end py-1 px-3 rounded-full bg-slate-900/70 hover:bg-slate-800/90 text-slate-400 hover:text-slate-200 border border-slate-800 hover:border-slate-700 font-medium text-[11px] flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+              >
+                <HelpCircle className="w-3 h-3 text-cyan-400/80" />
+                <span>Normas y Ayuda</span>
+              </button>
+            )}
           </div>
         </div>
 

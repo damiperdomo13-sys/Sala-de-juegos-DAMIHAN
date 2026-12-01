@@ -65,11 +65,13 @@ import { AuthModal } from './components/AuthModal';
 import { AdminPinModal } from './components/AdminPinModal';
 import { PhoneUpdateModal } from './components/PhoneUpdateModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { RulesAndHelpView } from './components/RulesAndHelpView';
 import { APP_VERSION } from './version';
 import { Zap, X, ShieldAlert } from 'lucide-react';
 
 export default function App() {
   const [currentView, setCurrentView] = useState<'client' | 'admin'>('client');
+  const [isRulesViewOpen, setIsRulesViewOpen] = useState<boolean>(false);
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(false);
   const [isAdminPinModalOpen, setIsAdminPinModalOpen] = useState<boolean>(false);
 
@@ -966,21 +968,26 @@ export default function App() {
       {/* Main Content Area */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6">
         {currentView === 'client' ? (
-          <ClientView
-            user={user}
-            tasks={tasks}
-            vouchers={vouchers}
-            username={currentUserAccount?.username || user.name}
-            lastSpinTimestamp={lastSpinTimestamp}
-            lastSpinDate={lastSpinDate}
-            lastCheckinTimestamp={lastCheckinTimestamp}
-            dailyStoreCode={dailyStoreCode}
-            onSpinWin={handleSpinWin}
-            onClaimTask={handleClaimTask}
-            onCreateVoucher={handleCreateVoucher}
-            isSyncingBalance={isSyncingBalance}
-            onOpenAdminAccess={handleOpenAdminAccess}
-          />
+          isRulesViewOpen ? (
+            <RulesAndHelpView onBack={() => setIsRulesViewOpen(false)} />
+          ) : (
+            <ClientView
+              user={user}
+              tasks={tasks}
+              vouchers={vouchers}
+              username={currentUserAccount?.username || user.name}
+              lastSpinTimestamp={lastSpinTimestamp}
+              lastSpinDate={lastSpinDate}
+              lastCheckinTimestamp={lastCheckinTimestamp}
+              dailyStoreCode={dailyStoreCode}
+              onSpinWin={handleSpinWin}
+              onClaimTask={handleClaimTask}
+              onCreateVoucher={handleCreateVoucher}
+              isSyncingBalance={isSyncingBalance}
+              onOpenAdminAccess={handleOpenAdminAccess}
+              onOpenRules={() => setIsRulesViewOpen(true)}
+            />
+          )
         ) : (
           <AdminView
             user={user}
