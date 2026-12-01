@@ -164,46 +164,70 @@ export const ClientView: React.FC<ClientViewProps> = ({
           </div>
 
           {/* Quick Action Buttons on Hero */}
-          <div className="flex flex-col sm:flex-row md:flex-col gap-2.5 shrink-0">
-            <button
-              onClick={() => {
-                soundEffects.playTick(1.1);
-                const el = document.getElementById('seccion-canje');
-                el?.scrollIntoView({ behavior: 'smooth' });
-              }}
-              className="py-3 px-5 rounded-xl bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-500 text-slate-950 font-black text-xs md:text-sm tracking-wide shadow-lg shadow-emerald-500/20 hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Zap className="w-4 h-4 text-slate-950 fill-slate-950" />
-              <span>CANJEAR MINUTOS EN CAJA</span>
-              <ArrowUpRight className="w-4 h-4 text-slate-950" />
-            </button>
-
-            <button
-              onClick={() => {
-                soundEffects.playTick(1.1);
-                const el = document.getElementById('seccion-ruleta');
-                el?.scrollIntoView({ behavior: 'smooth' });
-              }}
-              className="py-2.5 px-4 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-slate-700/80 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
-            >
-              <Trophy className="w-3.5 h-3.5 text-amber-400" />
-              <span>Girar Ruleta Diaria</span>
-            </button>
-
-            {onOpenRules && (
+          <div className="flex flex-col gap-2.5 shrink-0">
+            <div className="flex flex-col sm:flex-row md:flex-col gap-2.5">
               <button
-                type="button"
                 onClick={() => {
-                  soundEffects.playTick(1.0);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                  onOpenRules();
+                  soundEffects.playTick(1.1);
+                  const el = document.getElementById('seccion-canje');
+                  el?.scrollIntoView({ behavior: 'smooth' });
                 }}
-                className="self-center md:self-end py-1 px-3 rounded-full bg-slate-900/70 hover:bg-slate-800/90 text-slate-400 hover:text-slate-200 border border-slate-800 hover:border-slate-700 font-medium text-[11px] flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                className="py-3 px-5 rounded-xl bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-500 text-slate-950 font-black text-xs md:text-sm tracking-wide shadow-lg shadow-emerald-500/20 hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
-                <HelpCircle className="w-3 h-3 text-cyan-400/80" />
-                <span>Normas y Ayuda</span>
+                <Zap className="w-4 h-4 text-slate-950 fill-slate-950" />
+                <span>CANJEAR MINUTOS EN CAJA</span>
+                <ArrowUpRight className="w-4 h-4 text-slate-950" />
               </button>
-            )}
+
+              <button
+                onClick={() => {
+                  soundEffects.playTick(1.1);
+                  const el = document.getElementById('seccion-ruleta');
+                  el?.scrollIntoView({ behavior: 'smooth' });
+                }}
+                className="py-2.5 px-4 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-slate-700/80 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                <span>Girar Ruleta Diaria</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center md:justify-end gap-2">
+              {onOpenRules && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEffects.playTick(1.0);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                    onOpenRules();
+                  }}
+                  className="py-1 px-3 rounded-full bg-slate-900/70 hover:bg-slate-800/90 text-slate-400 hover:text-slate-200 border border-slate-800 hover:border-slate-700 font-medium text-[11px] flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+                >
+                  <HelpCircle className="w-3 h-3 text-cyan-400/80 shrink-0" />
+                  <span>Normas y Ayuda</span>
+                </button>
+              )}
+
+              <a
+                href={`https://wa.me/584165387393?text=${encodeURIComponent(
+                  'Hola, escribo desde la app de Sala de Juegos Damihan para hacer una consulta.'
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => soundEffects.playTick(1.0)}
+                className="py-1 px-3 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 hover:text-emerald-200 border border-emerald-500/40 hover:border-emerald-400/60 font-medium text-[11px] flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 text-emerald-400 shrink-0"
+                >
+                  <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0 0 12.04 2zm5.82 14.01c-.24.68-1.42 1.3-1.97 1.38-.51.07-1.16.1-1.87-.12-.43-.14-.98-.32-1.69-.63-2.98-1.29-4.93-4.3-5.08-4.5-.15-.2-1.21-1.61-1.21-3.07 0-1.46.77-2.18 1.04-2.48.27-.3.59-.37.79-.37.2 0 .4 0 .57.01.18.01.43-.07.67.51.24.59.83 2.02.9 2.17.07.15.12.32.02.52-.1.2-.15.32-.3.5-.15.17-.31.39-.44.52-.15.15-.3.31-.13.61.17.3.77 1.27 1.65 2.06 1.14 1.01 2.1 1.33 2.4 1.48.3.15.47.12.64-.07.17-.2.74-.86.94-1.16.2-.3.4-.25.67-.15.27.1 1.73.82 2.03.97.3.15.5.22.57.35.07.12.07.72-.17 1.4z" />
+                </svg>
+                <span>WhatsApp · Consultar</span>
+              </a>
+            </div>
           </div>
         </div>
 
