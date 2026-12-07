@@ -1,6 +1,12 @@
 import { initializeApp, getApps, getApp, deleteApp, FirebaseApp } from 'firebase/app';
-import { getDatabase, ref, onValue, set, get, Database } from 'firebase/database';
-import { UserProfile, RewardTask, RedeemVoucher, Transaction } from '../types';
+import { getDatabase, ref, onValue, set, get, remove, Database } from 'firebase/database';
+import {
+  UserProfile,
+  RewardTask,
+  RedeemVoucher,
+  Transaction,
+  MonthlyPassSurveyResponse,
+} from '../types';
 
 export interface FirebaseConfig {
   apiKey: string;
@@ -520,4 +526,158 @@ export const subscribeToGlobalTransactions = (
     return () => {};
   }
 };
+
+const SURVEY_STORAGE_KEY = 'damihan_monthly_pass_surveys_v1';
+
+export const getLocalMonthlyPassSurveys = (): Record<string, MonthlyPassSurveyResponse> => {
+  try {
+    const raw = localStorage.getItem(SURVEY_STORAGE_KEY);
+    if (raw) return JSON.parse(raw) as Record<string, MonthlyPassSurveyResponse>;
+  } catch {
+    // Ignore
+  }
+  return {};
+};
+
+const saveLocalMonthlyPassSurvey = (response: MonthlyPassSurveyResponse) => {
+  try {
+    const current = getLocalMonthlyPassSurveys();
+    current[response.username] = response;
+    localStorage.setItem(SURVEY_STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    // Ignore
+  }
+};
+
+export const fetchMonthlyPassSurveyFromCloud = async (
+  username: string
+): Promise<MonthlyPassSurveyResponse | null> => {
+  const cleanKey = username.trim().toLowerCase();
+  if (!cleanKey) return null;
+
+  const { db } = getFirebaseServices();
+  if (db) {
+    try {
+      const surveyRef = ref(db, `sala_damihan/surveys/monthly_pass/${cleanKey}`);
+      const snap = await get(surveyRef);
+      if (snap.exists()) {
+        const val = snap.val() as MonthlyPassSurveyResponse;
+        saveLocalMonthlyPassSurvey(val);
+        return val;
+      }
+    } catch (err) {
+      console.warn('Error checking survey response in Firebase:', err);
+    }
+  }
+
+  const localMap = getLocalMonthlyPassSurveys();
+  return localMap[cleanKey] || null;
+};
+
+export const saveMonthlyPassSurveyToCloud = async (
+  response: MonthlyPassSurveyResponse
+): Promise<boolean> => {
+  saveLocalMonthlyPassSurvey(response);
+
+  const { db } = getFirebaseServices();
+  if (!db) return false;
+
+  try {
+    const cleanKey = response.username.trim().toLowerCase();
+    const surveyRef = ref(db, `sala_damihan/surveys/monthly_pass/${cleanKey}`);
+    const safeData = JSON.parse(JSON.stringify(response));
+    await set(surveyRef, safeData);
+    return true;
+  } catch (err) {
+    console.warn('Error saving monthly pass survey to Firebase:', err);
+    return false;
+  }
+};
+
+export const subscribeToMonthlyPassSurveys = (
+  onUpdate: (surveys: Record<string, MonthlyPassSurveyResponse>) => void
+): (() => void) => {
+  const { db } = getFirebaseServices();
+  if (!db) {
+    onUpdate(getLocalMonthlyPassSurveys());
+    return () => {};
+  }
+
+  try {
+    const surveysRef = ref(db, 'sala_damihan/surveys/monthly_pass');
+    const unsubscribe = onValue(
+      surveysRef,
+      (snapshot) => {
+        if (snapshot.exists()) {
+          const val = snapshot.val() as Record<string, MonthlyPassSurveyResponse>;
+          try {
+            localStorage.setItem(SURVEY_STORAGE_KEY, JSON.stringify(val));
+          } catch {
+            // Ignore
+          }
+          onUpdate(val || {});
+        } else {
+          onUpdate({});
+        }
+      },
+      (err) => {
+        console.warn('Error listening to monthly pass surveys:', err);
+        onUpdate(getLocalMonthlyPassSurveys());
+      }
+    );
+    return () => unsubscribe();
+  } catch (err) {
+    console.warn('Failed to subscribe to monthly pass surveys:', err);
+    onUpdate(getLocalMonthlyPassSurveys());
+    return () => {};
+  }
+};
+
+export const deleteMonthlyPassSurveyFromCloud = async (
+  username: string
+): Promise<boolean> => {
+  const cleanKey = username.trim().toLowerCase();
+  if (!cleanKey) return false;
+
+  // 1. Remove from local survey cache
+  try {
+    const current = getLocalMonthlyPassSurveys();
+    if (cleanKey in current) {
+      delete current[cleanKey];
+      localStorage.setItem(SURVEY_STORAGE_KEY, JSON.stringify(current));
+    }
+  } catch {
+    // Ignore
+  }
+
+  // 2. Remove monthlyPassSurvey field from local account cache if present
+  try {
+    const rawAccounts = localStorage.getItem('damihan_registered_accounts_v1');
+    if (rawAccounts) {
+      const parsed = JSON.parse(rawAccounts) as Record<string, { monthlyPassSurvey?: unknown }>;
+      if (parsed[cleanKey] && parsed[cleanKey].monthlyPassSurvey) {
+        delete parsed[cleanKey].monthlyPassSurvey;
+        localStorage.setItem('damihan_registered_accounts_v1', JSON.stringify(parsed));
+      }
+    }
+  } catch {
+    // Ignore
+  }
+
+  // 3. Remove both from central surveys node and user's account node in Firebase
+  const { db } = getFirebaseServices();
+  if (!db) return true;
+
+  try {
+    await Promise.all([
+      remove(ref(db, `sala_damihan/surveys/monthly_pass/${cleanKey}`)),
+      remove(ref(db, `sala_damihan/users/${cleanKey}/monthlyPassSurvey`)),
+    ]);
+    return true;
+  } catch (err) {
+    console.warn('Error deleting monthly pass survey from Firebase:', err);
+    return false;
+  }
+};
+
 

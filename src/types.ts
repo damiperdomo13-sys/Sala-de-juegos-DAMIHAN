@@ -70,6 +70,16 @@ export interface Transaction {
   userName?: string;
 }
 
+export interface MonthlyPassSurveyResponse {
+  username: string;
+  displayName: string;
+  preferredPass: 'pass_3_4h' | 'pass_5_7h' | 'none_hourly';
+  deliveryPreference: 'daily_accumulable' | 'weekly_fixed';
+  visitFrequency: 'multiple_weekly' | 'weekly_weekends' | 'occasional';
+  submittedAt: number;
+  rewardMinutes: number;
+}
+
 export interface UserAccount {
   id: string;
   username: string;
@@ -86,4 +96,5 @@ export interface UserAccount {
   lastCheckinTimestamp: number;
   referredBy?: string;
   referralBonusAwarded?: boolean;
+  monthlyPassSurvey?: MonthlyPassSurveyResponse;
 }

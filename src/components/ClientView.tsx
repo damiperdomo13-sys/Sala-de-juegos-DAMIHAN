@@ -12,12 +12,15 @@ import {
   Gamepad2,
   CheckCircle2,
   HelpCircle,
+  ClipboardList,
+  Gift,
 } from 'lucide-react';
-import { UserProfile, RewardTask, RedeemVoucher } from '../types';
+import { UserProfile, RewardTask, RedeemVoucher, MonthlyPassSurveyResponse } from '../types';
 import { calculateUserLevel, isSameCalendarDay } from '../utils/storage';
 import { Roulette } from './Roulette';
 import { TasksList } from './TasksList';
 import { RedeemSection } from './RedeemSection';
+import { MonthlyPassSurveyModal } from './MonthlyPassSurveyModal';
 import { soundEffects } from '../utils/audio';
 
 interface ClientViewProps {
@@ -41,6 +44,14 @@ interface ClientViewProps {
   isSyncingBalance?: boolean;
   onOpenAdminAccess?: () => void;
   onOpenRules?: () => void;
+  isLoggedIn?: boolean;
+  monthlyPassSurvey?: MonthlyPassSurveyResponse | null;
+  onOpenAuthModal?: () => void;
+  onSubmitMonthlyPassSurvey?: (answers: {
+    preferredPass: MonthlyPassSurveyResponse['preferredPass'];
+    deliveryPreference: MonthlyPassSurveyResponse['deliveryPreference'];
+    visitFrequency: MonthlyPassSurveyResponse['visitFrequency'];
+  }) => Promise<{ ok: boolean; message: string; response?: MonthlyPassSurveyResponse }>;
 }
 
 export const ClientView: React.FC<ClientViewProps> = ({
@@ -58,8 +69,13 @@ export const ClientView: React.FC<ClientViewProps> = ({
   isSyncingBalance = false,
   onOpenAdminAccess,
   onOpenRules,
+  isLoggedIn = false,
+  monthlyPassSurvey = null,
+  onOpenAuthModal,
+  onSubmitMonthlyPassSurvey,
 }) => {
   const [activeTab, setActiveTab] = useState<'all' | 'roulette' | 'tasks' | 'redeem'>('all');
+  const [isSurveyModalOpen, setIsSurveyModalOpen] = useState<boolean>(false);
 
   // Convert minutes into hours + minutes string
   const formatEquivalence = (minutes: number) => {
@@ -240,6 +256,44 @@ export const ClientView: React.FC<ClientViewProps> = ({
           <span className="font-mono text-slate-500">ID Gamer: {user.id}</span>
         </div>
       </div>
+
+      {/* ENCUESTA RÁPIDA DE PASES MENSUALES (+15 MIN) - Oculta por completo al responder */}
+      {onSubmitMonthlyPassSurvey && !monthlyPassSurvey && (
+        <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-r from-[#091724] via-[#0c1423] to-[#0a1917] border border-cyan-500/40 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
+              <ClipboardList className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">
+                  <Gift className="w-3 h-3" />
+                  ENCUESTA RÁPIDA · +15 MIN
+                </span>
+              </div>
+              <h3 className="text-sm sm:text-base font-extrabold text-white">
+                Encuesta: Nuevos Pases Mensuales ($3 y $5)
+              </h3>
+              <p className="text-xs text-slate-300">
+                Responde 3 preguntas rápidas sobre los próximos pases de 30 días y gana{' '}
+                <strong className="text-emerald-400">+15 minutos gratis</strong> al instante.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEffects.playTick(1.1);
+              setIsSurveyModalOpen(true);
+            }}
+            className="py-2.5 px-4 rounded-xl bg-gradient-to-r from-cyan-400 via-teal-400 to-emerald-400 text-slate-950 font-black text-xs shadow-md shadow-cyan-500/20 hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <ClipboardList className="w-4 h-4" />
+            <span>Responder (+15 min)</span>
+          </button>
+        </div>
+      )}
 
       {/* MÓDULO DESTACADO DE RACHA DE VISITAS PRESENCIALES */}
       {(() => {
@@ -427,6 +481,17 @@ export const ClientView: React.FC<ClientViewProps> = ({
             onCreateVoucher={onCreateVoucher}
           />
         </div>
+      )}
+
+      {onSubmitMonthlyPassSurvey && (
+        <MonthlyPassSurveyModal
+          isOpen={isSurveyModalOpen}
+          onClose={() => setIsSurveyModalOpen(false)}
+          isLoggedIn={isLoggedIn}
+          existingResponse={monthlyPassSurvey}
+          onOpenAuthModal={onOpenAuthModal}
+          onSubmitSurvey={onSubmitMonthlyPassSurvey}
+        />
       )}
     </div>
   );

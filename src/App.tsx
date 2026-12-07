@@ -6,6 +6,7 @@ import {
   RedeemVoucher,
   Transaction,
   UserAccount,
+  MonthlyPassSurveyResponse,
 } from './types';
 import {
   loadStoredUser,
@@ -44,6 +45,11 @@ import {
   recordGlobalTransaction,
   subscribeToGlobalTransactions,
   getStoredGlobalTransactions,
+  fetchMonthlyPassSurveyFromCloud,
+  saveMonthlyPassSurveyToCloud,
+  subscribeToMonthlyPassSurveys,
+  getLocalMonthlyPassSurveys,
+  deleteMonthlyPassSurveyFromCloud,
 } from './utils/firebase';
 import {
   getActiveSessionUsername,
@@ -92,6 +98,9 @@ export default function App() {
   // Global Accounts & Transactions for Admin & Consolidated Metrics
   const [allAccounts, setAllAccounts] = useState<Record<string, UserAccount>>(getLocalAccounts);
   const [globalTransactions, setGlobalTransactions] = useState<Transaction[]>(getStoredGlobalTransactions);
+  const [monthlyPassSurveys, setMonthlyPassSurveys] = useState<
+    Record<string, MonthlyPassSurveyResponse>
+  >(getLocalMonthlyPassSurveys);
 
   // Cloud Notification Toast
   const [cloudToast, setCloudToast] = useState<{
@@ -215,6 +224,15 @@ export default function App() {
     return () => unsubscribeGlobalTxs();
   }, []);
 
+  // Subscribe to Monthly Pass survey responses in Firebase
+  useEffect(() => {
+    const unsubscribeSurveys = subscribeToMonthlyPassSurveys((surveysMap) => {
+      setMonthlyPassSurveys(surveysMap || {});
+    });
+
+    return () => unsubscribeSurveys();
+  }, []);
+
   // Consolidate global transactions from: central collection, each registered user account, and active session
   const mergedGlobalTransactions = useMemo(() => {
     const map = new Map<string, Transaction>();
@@ -314,6 +332,7 @@ export default function App() {
       lastCheckinTimestamp?: number;
       referralBonusAwarded?: boolean;
       phone?: string;
+      monthlyPassSurvey?: MonthlyPassSurveyResponse;
     }) => {
       const cur = stateRef.current;
       const updatedProfile = overrides.profile || cur.user;
@@ -372,6 +391,9 @@ export default function App() {
                 ? { referralBonusAwarded: overrides.referralBonusAwarded }
                 : {}),
               ...(overrides.phone ? { phone: overrides.phone } : {}),
+              ...(overrides.monthlyPassSurvey
+                ? { monthlyPassSurvey: overrides.monthlyPassSurvey }
+                : {}),
             };
             stateRef.current.currentUserAccount = updatedAccount;
             setCurrentUserAccount(updatedAccount);
@@ -741,6 +763,104 @@ export default function App() {
     });
   };
 
+  // Submit Monthly Pass survey once per account and credit +15 minutes
+  const handleSubmitMonthlyPassSurvey = async (answers: {
+    preferredPass: MonthlyPassSurveyResponse['preferredPass'];
+    deliveryPreference: MonthlyPassSurveyResponse['deliveryPreference'];
+    visitFrequency: MonthlyPassSurveyResponse['visitFrequency'];
+  }): Promise<{ ok: boolean; message: string; response?: MonthlyPassSurveyResponse }> => {
+    const activeAccount = stateRef.current.currentUserAccount;
+    if (!activeAccount) {
+      return {
+        ok: false,
+        message: 'Debes iniciar sesión con tu cuenta para enviar la encuesta y recibir los +15 minutos.',
+      };
+    }
+
+    const cleanUsername = activeAccount.username.trim().toLowerCase();
+
+    // Check local & cloud records to guarantee one-time submission per account
+    if (activeAccount.monthlyPassSurvey || monthlyPassSurveys[cleanUsername]) {
+      return {
+        ok: false,
+        message: 'Ya respondiste esta encuesta anteriormente con tu cuenta.',
+        response: activeAccount.monthlyPassSurvey || monthlyPassSurveys[cleanUsername],
+      };
+    }
+
+    const [freshAcc, cloudSurvey] = await Promise.all([
+      fetchUserAccount(cleanUsername),
+      fetchMonthlyPassSurveyFromCloud(cleanUsername),
+    ]);
+
+    if (freshAcc?.monthlyPassSurvey || cloudSurvey) {
+      const existing = freshAcc?.monthlyPassSurvey || cloudSurvey!;
+      setMonthlyPassSurveys((prev) => ({ ...prev, [cleanUsername]: existing }));
+      if (freshAcc && !activeAccount.monthlyPassSurvey) {
+        applyUserAccount(freshAcc, false);
+      }
+      return {
+        ok: false,
+        message: 'Tu cuenta ya tiene una respuesta registrada para esta encuesta.',
+        response: existing,
+      };
+    }
+
+    const now = Date.now();
+    const rewardMinutes = 15;
+    const displayName = activeAccount.displayName || activeAccount.profile?.name || cleanUsername;
+
+    const surveyResponse: MonthlyPassSurveyResponse = {
+      username: cleanUsername,
+      displayName,
+      preferredPass: answers.preferredPass,
+      deliveryPreference: answers.deliveryPreference,
+      visitFrequency: answers.visitFrequency,
+      submittedAt: now,
+      rewardMinutes,
+    };
+
+    await saveMonthlyPassSurveyToCloud(surveyResponse);
+    setMonthlyPassSurveys((prev) => ({
+      ...prev,
+      [cleanUsername]: surveyResponse,
+    }));
+
+    const updatedUser = creditUserMinutes(rewardMinutes);
+    const newTx: Transaction = {
+      id: `tx_${now}_survey`,
+      type: 'bonus',
+      title: 'Encuesta: Pases Mensuales',
+      subtitle: 'Recompensa única por completar encuesta (+15 min)',
+      minutes: rewardMinutes,
+      timestamp: now,
+      status: 'completed',
+      username: cleanUsername,
+      userName: displayName,
+    };
+
+    recordGlobalTransaction(newTx);
+    const updatedTxs = [newTx, ...stateRef.current.transactions];
+    setTransactions(updatedTxs);
+
+    await syncAccountChanges({
+      profile: updatedUser,
+      transactions: updatedTxs,
+      monthlyPassSurvey: surveyResponse,
+    });
+
+    setCloudToast({
+      message: '🎉 ¡Encuesta registrada! Se acreditaron +15 minutos a tu cuenta.',
+      type: 'success',
+    });
+
+    return {
+      ok: true,
+      message: '¡Respuesta registrada! Se acreditaron +15 minutos a tu cuenta.',
+      response: surveyResponse,
+    };
+  };
+
   // Create voucher from client - ensures balance is persisted in DB first, then saves voucher to Firebase
   const handleCreateVoucher = async (
     voucher: RedeemVoucher
@@ -986,6 +1106,16 @@ export default function App() {
               isSyncingBalance={isSyncingBalance}
               onOpenAdminAccess={handleOpenAdminAccess}
               onOpenRules={() => setIsRulesViewOpen(true)}
+              isLoggedIn={!!currentUserAccount}
+              monthlyPassSurvey={
+                currentUserAccount
+                  ? currentUserAccount.monthlyPassSurvey ||
+                    monthlyPassSurveys[currentUserAccount.username.toLowerCase()] ||
+                    null
+                  : null
+              }
+              onOpenAuthModal={() => setIsAuthModalOpen(true)}
+              onSubmitMonthlyPassSurvey={handleSubmitMonthlyPassSurvey}
             />
           )
         ) : (
@@ -994,6 +1124,7 @@ export default function App() {
             vouchers={vouchers}
             transactions={mergedGlobalTransactions}
             allAccounts={allAccounts}
+            monthlyPassSurveys={monthlyPassSurveys}
             dailyStoreCode={dailyStoreCode}
             onConfirmRedemption={handleConfirmRedemption}
             onSwitchToClientView={handleExitAdminView}
@@ -1033,6 +1164,31 @@ export default function App() {
               if (stateRef.current.currentUserAccount?.username === deletedUsername) {
                 handleCustomerLogout();
               }
+            }}
+            onDeleteSurveyResponse={async (username) => {
+              const cleanKey = username.trim().toLowerCase();
+              const ok = await deleteMonthlyPassSurveyFromCloud(cleanKey);
+              if (ok) {
+                setMonthlyPassSurveys((prev) => {
+                  const next = { ...prev };
+                  delete next[cleanKey];
+                  return next;
+                });
+                setAllAccounts((prev) => {
+                  const existing = prev[cleanKey];
+                  if (!existing || !existing.monthlyPassSurvey) return prev;
+                  const updated = { ...existing };
+                  delete updated.monthlyPassSurvey;
+                  return { ...prev, [cleanKey]: updated };
+                });
+                if (stateRef.current.currentUserAccount?.username.toLowerCase() === cleanKey) {
+                  const updatedCur = { ...stateRef.current.currentUserAccount };
+                  delete updatedCur.monthlyPassSurvey;
+                  stateRef.current.currentUserAccount = updatedCur;
+                  setCurrentUserAccount(updatedCur);
+                }
+              }
+              return ok;
             }}
           />
         )}

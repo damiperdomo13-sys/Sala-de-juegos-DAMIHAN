@@ -32,11 +32,20 @@ import {
   Trophy,
   Trash2,
   ChevronRight,
+  ClipboardList,
+  BarChart3,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { UserProfile, RedeemVoucher, Transaction, UserAccount } from '../types';
+import {
+  UserProfile,
+  RedeemVoucher,
+  Transaction,
+  UserAccount,
+  MonthlyPassSurveyResponse,
+} from '../types';
 import { TransactionHistory } from './TransactionHistory';
 import { AdminAccountDetail } from './AdminAccountDetail';
+import { AdminSurveyResults } from './AdminSurveyResults';
 import { soundEffects } from '../utils/audio';
 import {
   STORE_NAME,
@@ -64,6 +73,7 @@ interface AdminViewProps {
   vouchers: RedeemVoucher[];
   transactions: Transaction[];
   allAccounts?: Record<string, UserAccount>;
+  monthlyPassSurveys?: Record<string, MonthlyPassSurveyResponse>;
   dailyStoreCode: string;
   onConfirmRedemption: (
     voucher: RedeemVoucher,
@@ -78,6 +88,7 @@ interface AdminViewProps {
     previousUsername?: string
   ) => void;
   onAdminAccountDeleted?: (deletedUsername: string) => void;
+  onDeleteSurveyResponse?: (username: string) => Promise<boolean> | boolean;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -85,6 +96,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   vouchers,
   transactions,
   allAccounts,
+  monthlyPassSurveys,
   dailyStoreCode,
   onConfirmRedemption,
   initialSelectedVoucher,
@@ -92,8 +104,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onRefreshAccounts,
   onAdminAccountUpdated,
   onAdminAccountDeleted,
+  onDeleteSurveyResponse,
 }) => {
-  const [adminTab, setAdminTab] = useState<'scanner' | 'poster' | 'accounts'>('scanner');
+  const [adminTab, setAdminTab] = useState<'scanner' | 'poster' | 'accounts' | 'surveys'>('scanner');
   const [selectedAccountUsername, setSelectedAccountUsername] = useState<string | null>(null);
   const [deletedAccountNotice, setDeletedAccountNotice] = useState<{
     username: string;
@@ -599,6 +612,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const pendingVouchers = vouchers.filter((v) => v.status === 'pending');
 
+  const combinedSurveyResponses = useMemo(() => {
+    const map = new Map<string, MonthlyPassSurveyResponse>();
+    registeredAccountsList.forEach((acc) => {
+      if (acc.monthlyPassSurvey) {
+        map.set(acc.username.toLowerCase(), acc.monthlyPassSurvey);
+      }
+    });
+    if (monthlyPassSurveys) {
+      Object.entries(monthlyPassSurveys).forEach(([key, resp]) => {
+        if (resp) {
+          map.set((resp.username || key).toLowerCase(), resp);
+        }
+      });
+    }
+    return Array.from(map.values()).sort((a, b) => (b.submittedAt || 0) - (a.submittedAt || 0));
+  }, [registeredAccountsList, monthlyPassSurveys]);
+
   // Filter and sort accounts for 'Cuentas y Clientes' view
   const sortedAccountsList = [...registeredAccountsList].sort(
     (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
@@ -759,6 +789,30 @@ export const AdminView: React.FC<AdminViewProps> = ({
               }`}
             >
               {registeredAccountsList.length}
+            </span>
+          </button>
+
+          <button
+            onClick={() => {
+              soundEffects.playTick(1.0);
+              setAdminTab('surveys');
+            }}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              adminTab === 'surveys'
+                ? 'bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 shadow-md'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>Resultados de Encuesta</span>
+            <span
+              className={`ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                adminTab === 'surveys'
+                  ? 'bg-slate-950/20 text-slate-950'
+                  : 'bg-slate-800 text-cyan-300'
+              }`}
+            >
+              {combinedSurveyResponses.length}
             </span>
           </button>
         </div>
@@ -1862,6 +1916,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
         );
       })()}
+
+      {adminTab === 'surveys' && (
+        <AdminSurveyResults
+          responses={combinedSurveyResponses}
+          onDeleteResponse={async (username) => {
+            if (onDeleteSurveyResponse) {
+              return onDeleteSurveyResponse(username);
+            }
+            return false;
+          }}
+          onBackToScanner={() => setAdminTab('scanner')}
+        />
+      )}
     </div>
   );
 };
