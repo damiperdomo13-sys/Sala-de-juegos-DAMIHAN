@@ -222,13 +222,13 @@ export const createInitialUserProfile = (username: string, displayName?: string)
 });
 
 export const ROULETTE_SECTORS: RouletteSector[] = [
-  { id: 'sec-1', minutes: 0, label: 'Vuelve a intentar', color: '#1e293b', textColor: '#94a3b8', weight: 23 },
-  { id: 'sec-2', minutes: 5, label: '+5 Minutos', color: '#0284c7', textColor: '#ffffff', weight: 5 },
-  { id: 'sec-3', minutes: 2, label: '+2 Minutos', color: '#059669', textColor: '#ffffff', weight: 19 },
-  { id: 'sec-4', minutes: 5, label: '+5 Minutos', color: '#0369a1', textColor: '#ffffff', weight: 5 },
-  { id: 'sec-5', minutes: 0, label: 'Vuelve a intentar', color: '#334155', textColor: '#cbd5e1', weight: 23 },
-  { id: 'sec-6', minutes: 2, label: '+2 Minutos', color: '#047857', textColor: '#ffffff', weight: 19 },
-  { id: 'sec-7', minutes: 15, label: '+15 Minutos', color: '#7c3aed', textColor: '#ffffff', weight: 5 },
+  { id: 'sec-1', minutes: 0, label: 'Vuelve a intentar', color: '#1e293b', textColor: '#94a3b8', weight: 53 },
+  { id: 'sec-2', minutes: 5, label: '+5 Minutos', color: '#0284c7', textColor: '#ffffff', weight: 6 },
+  { id: 'sec-3', minutes: 2, label: '+2 Minutos', color: '#059669', textColor: '#ffffff', weight: 39 },
+  { id: 'sec-4', minutes: 5, label: '+5 Minutos', color: '#0369a1', textColor: '#ffffff', weight: 6 },
+  { id: 'sec-5', minutes: 0, label: 'Vuelve a intentar', color: '#334155', textColor: '#cbd5e1', weight: 53 },
+  { id: 'sec-6', minutes: 2, label: '+2 Minutos', color: '#047857', textColor: '#ffffff', weight: 39 },
+  { id: 'sec-7', minutes: 15, label: '+15 Minutos', color: '#7c3aed', textColor: '#ffffff', weight: 3 },
   { id: 'sec-8', minutes: 100, label: '+100 Minutos', color: '#f59e0b', textColor: '#0f172a', weight: 1 },
 ];
 
